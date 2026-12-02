@@ -15,11 +15,21 @@ import { useInfiniteScroll } from "../../hooks/useInfiniteScroll";
 import { useToast } from "../../hooks/useToast";
 import { formatCurrency } from "../../utils/currency";
 import { formatDate } from "../../utils/date";
+import { matchesSaleBillSearch } from "../../utils/saleBillSearch";
 import { ToastContainer } from "../../components/ui";
 import SaleBillForm from "./SaleBillForm";
 import BillPreview from "../billing/BillPreview";
 import ShareDocumentModal from "../../components/shared/ShareDocumentModal";
 import "../../styles/bills.css";
+
+const getBillPayableAmount = (bill) => {
+  const payable = Number(bill?.finalPayableAmount);
+  return Number.isFinite(payable) ? payable : Number(bill?.totalAmount) || 0;
+};
+
+const hasBillRedemptions = (bill) =>
+  Number(bill?.returnCreditAmount || 0) > 0 ||
+  Number(bill?.loyaltyRedemptionAmount || 0) > 0;
 
 export default function SaleBills({ searchParams }) {
   const {
@@ -74,13 +84,7 @@ export default function SaleBills({ searchParams }) {
   }, [searchParams]);
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase();
-    return saleBills.filter(
-      (b) =>
-        !q ||
-        b.Party?.name?.toLowerCase().includes(q) ||
-        b.invoiceNumber?.toLowerCase().includes(q),
-    );
+    return saleBills.filter((bill) => matchesSaleBillSearch(bill, search));
   }, [saleBills, search]);
 
   const { visible, hasMore, sentinelRef, containerRef, total, shown } = useInfiniteScroll(filtered, 20);
@@ -177,7 +181,7 @@ export default function SaleBills({ searchParams }) {
   // }, [page, hasMore, loadingMore, filter, dateRange]);
 
   const totalSales = saleBills.reduce(
-    (s, b) => s + (parseInt(b.totalAmount) || 0),
+    (s, b) => s + getBillPayableAmount(b),
     0,
   );
   const unpaidCount = saleBills.filter(
@@ -356,7 +360,7 @@ export default function SaleBills({ searchParams }) {
         <div className="search-bar" style={{ flex: 1 }}>
           <span className="search-bar__icon">🔍</span>
           <input
-            placeholder="Search by party or invoice no…"
+            placeholder="Search by party, customer name/phone, or invoice no…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -391,7 +395,7 @@ export default function SaleBills({ searchParams }) {
                   <th>Date</th>
                   <th>Party</th>
                   <th>Type</th>
-                  <th className="text-right">Amount</th>
+                  <th className="text-right">Amount Due</th>
                   <th>Status</th>
                   <th className="text-center">Actions</th>
                 </tr>
@@ -429,7 +433,12 @@ export default function SaleBills({ searchParams }) {
                       </span>
                     </td>
                     <td className="text-right" style={{ fontWeight: 700 }}>
-                      {formatCurrency(bill.totalAmount)}
+                      <div>{formatCurrency(getBillPayableAmount(bill))}</div>
+                      {hasBillRedemptions(bill) && (
+                        <small style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                          Invoice total {formatCurrency(bill.totalAmount)}
+                        </small>
+                      )}
                     </td>
                     <td>
                       <PaymentBadge status={bill.paymentStatus} />
@@ -513,9 +522,15 @@ export default function SaleBills({ searchParams }) {
                     {bill.Party?.name}
                   </span>
                   <span style={{ fontWeight: 700 }}>
-                    {formatCurrency(bill.totalAmount)}
+                    {formatCurrency(getBillPayableAmount(bill))}
                   </span>
                 </div>
+                {hasBillRedemptions(bill) && (
+                  <div className="bill-card-mobile__row">
+                    <span className="bill-card-mobile__label">Invoice total</span>
+                    <span>{formatCurrency(bill.totalAmount)}</span>
+                  </div>
+                )}
                 <div className="bill-card-mobile__row">
                   <span className="bill-card-mobile__label">
                     {formatDate(bill.saleDate)}

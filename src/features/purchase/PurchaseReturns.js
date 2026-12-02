@@ -102,6 +102,7 @@ export default function PurchaseReturns() {
   const [purchase, setPurchase] = useState(null);
   const [items, setItems] = useState([]);
   const [quantities, setQuantities] = useState({});
+  const [conditions, setConditions] = useState({});
   const [returnDate, setReturnDate] = useState(localDate());
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
@@ -149,8 +150,17 @@ export default function PurchaseReturns() {
   }, []);
 
   const selectedLines = useMemo(() => items
-    .map((item) => ({ item, preview: linePreview(item, quantities[item.id], purchase?.taxType) }))
-    .filter(({ preview }) => preview.quantity > 0), [items, purchase?.taxType, quantities]);
+    .map((item) => ({
+      item,
+      preview: linePreview(item, quantities[item.id], purchase?.taxType),
+      returnCondition: conditions[item.id] || 'GOOD',
+    }))
+    .filter(({ preview }) => preview.quantity > 0), [
+    conditions,
+    items,
+    purchase?.taxType,
+    quantities,
+  ]);
   const totals = useMemo(() => selectedLines.reduce((sum, line) => ({
     taxableAmount: amount(sum.taxableAmount + line.preview.taxableAmount),
     discountAmount: amount(sum.discountAmount + line.preview.discountAmount),
@@ -175,6 +185,7 @@ export default function PurchaseReturns() {
     setPurchase(null);
     setItems([]);
     setQuantities({});
+    setConditions({});
     setInvoices([]);
     if (!value) return;
     try {
@@ -190,6 +201,7 @@ export default function PurchaseReturns() {
     setPurchase(null);
     setItems([]);
     setQuantities({});
+    setConditions({});
     if (!value) return;
     try {
       setError('');
@@ -208,6 +220,7 @@ export default function PurchaseReturns() {
     setPurchase(null);
     setItems([]);
     setQuantities({});
+    setConditions({});
     setReturnDate(localDate());
     setReason('');
     setNotes('');
@@ -230,11 +243,12 @@ export default function PurchaseReturns() {
         notes,
         idempotencyKey: window.crypto?.randomUUID?.() ||
           `purchase-return-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        items: selectedLines.map(({ item, preview }) => ({
+        items: selectedLines.map(({ item, preview, returnCondition }) => ({
           purchaseItemId: item.id,
           productBatchId: item.productBatchId,
           quantity: preview.quantity,
           quantityUnit: item.quantityUnit,
+          returnCondition,
         })),
       });
       setRecord(created);
@@ -400,7 +414,7 @@ export default function PurchaseReturns() {
           <section className="purchase-return-card">
             <div className="purchase-return-section-heading">
               <span className="purchase-return-section-heading__icon"><FiPackage /></span>
-              <div><h2>Purchased products and exact batches</h2><p>Return quantities are checked against the original batch and available stock.</p></div>
+              <div><h2>Purchased products and exact batches</h2><p>Return quantities are checked against the original batch and selected stock condition.</p></div>
             </div>
             {!purchase ? (
               <p className="purchase-return-muted">Select an invoice to load its original purchase items.</p>
@@ -415,7 +429,8 @@ export default function PurchaseReturns() {
                       <th>Purchased</th>
                       <th>Returned</th>
                       <th>Remaining</th>
-                      <th>Available stock</th>
+                      <th>Condition</th>
+                      <th>Available condition stock</th>
                       <th>Rate / GST</th>
                       <th>Return qty</th>
                       <th className="text-right">Amount</th>
@@ -424,9 +439,15 @@ export default function PurchaseReturns() {
                   <tbody>
                     {items.map((item) => {
                       const preview = linePreview(item, quantities[item.id], purchase?.taxType);
+                      const returnCondition = conditions[item.id] || 'GOOD';
+                      const conditionStock = returnCondition === 'DAMAGED'
+                        ? Number(item.currentBatchDamagedQuantity || 0)
+                        : returnCondition === 'EXPIRED'
+                          ? Number(item.currentBatchExpiredQuantity || 0)
+                          : Number(item.currentBatchAvailableQuantity || 0);
                       const canReturn = item.batchReferenceValid &&
                         Number(item.remainingReturnableQuantity) > 0 &&
-                        Number(item.currentBatchAvailableQuantity) > 0;
+                        conditionStock > 0;
                       return (
                         <tr key={item.id}>
                           <td>
@@ -438,7 +459,22 @@ export default function PurchaseReturns() {
                           <td>{Number(item.totalQuantity ?? item.quantity)} {item.quantityUnit}</td>
                           <td>{Number(item.previouslyReturnedQuantity || 0)} {item.quantityUnit}</td>
                           <td>{Number(item.remainingReturnableQuantity)} {item.quantityUnit}</td>
-                          <td>{Number(item.currentBatchAvailableQuantity)} {item.quantityUnit}</td>
+                          <td>
+                            <select
+                              value={returnCondition}
+                              disabled={!item.batchReferenceValid}
+                              onChange={(event) => {
+                                setConditions((current) => ({ ...current, [item.id]: event.target.value }));
+                                setQuantities((current) => ({ ...current, [item.id]: '' }));
+                              }}
+                              aria-label={`Return condition for ${item.productName}`}
+                            >
+                              <option value="GOOD">Good</option>
+                              <option value="DAMAGED">Damaged</option>
+                              <option value="EXPIRED">Expired</option>
+                            </select>
+                          </td>
+                          <td>{conditionStock} {item.quantityUnit}</td>
                           <td>
                             {formatCurrency(item.price)}
                             <small>{Number(item.taxPercentage || item.productGstRate || 0)}% GST</small>
@@ -448,7 +484,7 @@ export default function PurchaseReturns() {
                               className="purchase-return-quantity"
                               type="number"
                               min="0"
-                              max={Math.min(Number(item.remainingReturnableQuantity), Number(item.currentBatchAvailableQuantity))}
+                              max={Math.min(Number(item.remainingReturnableQuantity), conditionStock)}
                               step={item.Product?.allowDecimalQuantity ? '0.001' : '1'}
                               value={quantities[item.id] ?? ''}
                               disabled={!canReturn}
@@ -628,7 +664,7 @@ export default function PurchaseReturns() {
               <tbody>
                 {itemsToPrint.map((item) => (
                   <tr key={item.id}>
-                    <td><strong>{item.productName}</strong><small>Batch {item.batchNumber} · {item.priceType} · GST {Number(item.gstPercentage)}%</small></td>
+                    <td><strong>{item.productName}</strong><small>Batch {item.batchNumber} · {item.returnCondition || 'GOOD'} · {item.priceType} · GST {Number(item.gstPercentage)}%</small></td>
                     <td>{Number(item.quantity)} {item.quantityUnit}</td>
                     <td>{formatCurrency(item.purchaseRate)}</td>
                     <td>{formatCurrency(item.taxableAmount)}</td>

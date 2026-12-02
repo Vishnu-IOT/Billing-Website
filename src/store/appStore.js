@@ -146,6 +146,24 @@ const useAppStore = create((set, get) => ({
     const data = await fetchCusotmersAPI();
     set({ customers: Array.isArray(data) ? data : (data?.data ?? []) });
   },
+  upsertCustomer: (customer) => {
+    if (!customer?.id || !customer?.phone) return;
+    set((state) => {
+      const index = state.customers.findIndex(
+        (existing) =>
+          String(existing.id || existing._id) === String(customer.id) ||
+          (
+            String(existing.companyId || '') === String(customer.companyId || '') &&
+            String(existing.phone || '').trim() === String(customer.phone).trim()
+          ),
+      );
+      if (index < 0) return { customers: [...state.customers, customer] };
+
+      const customers = [...state.customers];
+      customers[index] = { ...customers[index], ...customer };
+      return { customers };
+    });
+  },
   updateCustomerLoyaltyPoints: (customerId, loyaltyPoints) => {
     set((s) => ({
       customers: s.customers.map((customer) =>

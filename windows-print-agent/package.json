@@ -1,0 +1,14 @@
+{
+  "name": "billflow-windows-print-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Loopback Windows print agent for BillFlow label rows",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

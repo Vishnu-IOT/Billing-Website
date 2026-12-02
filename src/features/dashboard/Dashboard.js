@@ -229,6 +229,32 @@ export default function Dashboard() {
           icon="⏳"
           color="amber"
         />
+        <StatCard
+          label="Today's Sales"
+          value={dashData ? formatCurrency(dashData.currentMonth?.todaySales) : '—'}
+          sub="Net finalized B2C sales today"
+          icon="🧾"
+          color="blue"
+        />
+        {/* <StatCard
+          label="Monthly Profit"
+          value={
+            dashData?.currentMonth?.monthlyProfitComplete
+              ? formatCurrency(dashData.currentMonth.monthlyProfit)
+              : dashData
+                ? 'Unavailable'
+                : '—'
+          }
+          sub={
+            dashData?.currentMonth?.monthlyProfitComplete
+              ? 'Current month, excluding GST'
+              : dashData
+                ? dashData.currentMonth?.monthlyProfitLimitations?.[0] || 'Incomplete transaction cost data'
+                : 'Current month, excluding GST'
+          }
+          icon="💰"
+          color="green"
+        /> */}
       </div>
 
       {/* Chart */}

@@ -1,59 +1,1254 @@
-/* ===== BARCODE LABEL PRINT — uses qrcode.react + product barcode field ===== */
-import React, { useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Button } from '../ui';
+import { ensureProductBarcodeAPI } from '../../api/products';
+import {
+  connectQZ,
+  disconnectQZ,
+  getBarcodePrinters,
+  getBarcodePrintStatus,
+  getSelectedBarcodePrinter,
+  isQZConnected,
+  printBarcodeLabels,
+  printTsplTestLabel,
+  selectBarcodePrinter,
+} from '../../services/qzBarcodePrintService';
+import { PRN4_LAYOUT, renderPrn4EplRows } from '../../utils/prn4Epl';
 import { formatCurrency } from '../../utils/currency';
+import { getDiscountedSalesPrice } from '../../utils/gstPricing';
+import { Button } from '../ui';
+import { FiCheckCircle, FiPrinter } from 'react-icons/fi';
 
-export default function BarcodeLabelPrint({ product, quantity = 1, onClose }) {
-  const printRef = useRef(null);
+const MAX_COPIES_PER_PRODUCT = 100;
+const MAX_PRODUCTS_PER_JOB = 100;
+const MAX_LABELS_PER_JOB = 2000;
+const LABELS_PER_ROW = PRN4_LAYOUT.columns.length;
+const dotsToMm = (dots) => Number((dots * 25.4 / PRN4_LAYOUT.dpi).toFixed(4));
+const LABEL_WIDTH_MM = dotsToMm(PRN4_LAYOUT.labelWidthDots);
+const LABEL_HEIGHT_MM = dotsToMm(PRN4_LAYOUT.labelHeightDots);
+const MEDIA_WIDTH_MM = dotsToMm(PRN4_LAYOUT.printWidthDots);
+const ROW_PITCH_MM = dotsToMm(
+  PRN4_LAYOUT.labelHeightDots + PRN4_LAYOUT.verticalGapDots,
+);
 
-  if (!product) return null;
+const LABEL_PREVIEW_STYLES = `
+  .barcode-label-print {
+    display: grid;
+    gap: 14px;
+    color: var(--text-primary);
+  }
+  .barcode-label-print__intro {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: linear-gradient(135deg, var(--bg-hover), var(--bg-card));
+  }
+  .barcode-label-print__intro-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .barcode-label-print__intro-icon {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    place-items: center;
+    border-radius: var(--radius-lg);
+    background: #dbeafe;
+    color: var(--primary);
+    font-size: 20px;
+  }
+  .barcode-label-print__eyebrow {
+    display: block;
+    margin: 0 0 4px;
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .barcode-label-print__intro h2,
+  .barcode-label-print__section-title {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+  }
+  .barcode-label-print__intro-copy {
+    margin: 4px 0 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+  }
+  .barcode-label-print__summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(64px, 1fr));
+    gap: 8px;
+    flex: 0 0 auto;
+  }
+  .barcode-label-print__metric {
+    display: grid;
+    min-width: 64px;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    text-align: center;
+  }
+  .barcode-label-print__metric strong {
+    color: var(--text-primary);
+    font-size: var(--fs-md);
+    line-height: 1.1;
+  }
+  .barcode-label-print__metric span {
+    color: var(--text-muted);
+    font-size: 10px;
+  }
+  .barcode-label-print__section {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-card);
+  }
+  .barcode-label-print__section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .barcode-label-print__section-heading p {
+    margin: 3px 0 0;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+  .barcode-label-print__section-body {
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+  }
+  .barcode-label-print__printer-identity {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+  }
+  .barcode-label-print__printer-identity svg {
+    flex: 0 0 auto;
+    color: var(--primary);
+    font-size: 18px;
+  }
+  .barcode-label-print__status {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: var(--fw-semibold);
+  }
+  .barcode-label-print__status--ready {
+    background: #dcfce7;
+    color: #166534;
+  }
+  .barcode-label-print__status--setup {
+    background: #fef3c7;
+    color: #92400e;
+  }
+  .barcode-label-print__specs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .barcode-label-print__spec {
+    display: grid;
+    gap: 3px;
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg);
+  }
+  .barcode-label-print__spec span {
+    color: var(--text-muted);
+    font-size: 10px;
+  }
+  .barcode-label-print__spec strong {
+    color: var(--text-primary);
+    font-size: var(--fs-xs);
+  }
+  .barcode-label-print__note {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+  }
+  .barcode-label-print__printer-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .barcode-label-print__printer-controls label {
+    display: grid;
+    gap: 5px;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-semibold);
+  }
+  .barcode-label-print__printer-controls label:first-child {
+    grid-column: 1 / -1;
+  }
+  .barcode-label-print__printer-controls input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font: inherit;
+  }
+  .barcode-label-print__printer-controls select {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font: inherit;
+  }
+  .barcode-label-print__printer-controls input:focus,
+  .barcode-label-print__copy-row input:focus {
+    outline: 2px solid rgba(37, 99, 235, 0.22);
+    border-color: var(--primary);
+  }
+  .barcode-label-print__printer-controls .btn {
+    justify-self: start;
+  }
+  .barcode-label-print__copies {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .barcode-label-print__copy-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+  }
+  .barcode-label-print__copy-name {
+    overflow: hidden;
+    font-weight: var(--fw-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .barcode-label-print__copy-control {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+  .barcode-label-print__copy-row input {
+    box-sizing: border-box;
+    width: 68px;
+    min-height: 34px;
+    padding: 5px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    text-align: center;
+    font: inherit;
+  }
+  .barcode-label-print__message {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-hover);
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+  }
+  .barcode-label-print__error {
+    border-color: #fecaca;
+    background: #fee2e2;
+    color: #991b1b;
+  }
+  .barcode-label-print__warning {
+    border-color: #fde68a;
+    background: #fef3c7;
+    color: #92400e;
+  }
+  .barcode-label-print__success {
+    border-color: #bbf7d0;
+    background: #dcfce7;
+    color: #166534;
+  }
+  .barcode-label-print__confirmation {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 11px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-hover);
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+  }
+  .barcode-label-print__confirmation input {
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+  .barcode-label-print__printer-settings {
+    display: grid;
+    gap: 10px;
+  }
+  .barcode-label-print__preview {
+    display: grid;
+    max-height: min(42vh, 500px);
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    scrollbar-gutter: stable;
+  }
+  .barcode-label-print__sheets {
+    display: grid;
+    width: max-content;
+    gap: 10px;
+    margin: auto;
+  }
+  .barcode-label-print__actions {
+    position: sticky;
+    bottom: -24px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 -24px -24px;
+    padding: 12px 24px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-card);
+  }
+  .barcode-label-print__action-note {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+  .barcode-label-print__action-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .barcode-label-sheet {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(${LABELS_PER_ROW}, ${LABEL_WIDTH_MM}mm);
+    grid-template-rows: ${LABEL_HEIGHT_MM}mm;
+    gap: 0;
+    align-content: start;
+    width: ${MEDIA_WIDTH_MM}mm;
+    height: ${ROW_PITCH_MM}mm;
+    margin: 0;
+    // outline: 1px dashed #aaa;
+  }
+  .barcode-label--empty { visibility: hidden; }
+  .barcode-label {
+    box-sizing: border-box;
+    position: relative;
+    display: block;
+    width: ${LABEL_WIDTH_MM}mm;
+    height: ${LABEL_HEIGHT_MM}mm;
+    overflow: hidden;
+    padding: 0;
+    background: #fff;
+    color: #000;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  .barcode-label__store-first,
+  .barcode-label__store-second,
+  .barcode-label__product,
+  .barcode-label__qr,
+  .barcode-label__mrp,
+  .barcode-label__selling-price {
+    box-sizing: border-box;
+    position: absolute;
+    overflow: hidden;
+  }
+  .barcode-label__store-first,
+  .barcode-label__store-second {
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 179)}mm;
+    width: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.width)}mm;
+    height: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.height)}mm;
+    color: #000;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 4.6pt;
+    font-weight: 700;
+    line-height: 1;
+    text-align: center;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .barcode-label__store-first {
+    top: ${dotsToMm(PRN4_LAYOUT.y.storeFirst)}mm;
+  }
+  .barcode-label__store-second {
+    top: ${dotsToMm(PRN4_LAYOUT.y.storeSecond)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 177)}mm;
+  }
+  .barcode-label__product {
+    top: ${dotsToMm(PRN4_LAYOUT.y.product)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 169)}mm;
+    width: ${dotsToMm(PRN4_LAYOUT.textBoxes.product.width)}mm;
+    height: ${dotsToMm(PRN4_LAYOUT.textBoxes.product.height)}mm;
+    color: #000;
+    font-family: "Arial Black", Arial, Helvetica, sans-serif;
+    font-size: 5.3pt;
+    font-weight: 900;
+    line-height: 1;
+    text-align: right;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .barcode-label__qr {
+    top: ${dotsToMm(PRN4_LAYOUT.y.qr)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.qrCenterRightMarginDots)}mm;
+    width: ${dotsToMm(PRN4_LAYOUT.qrSizeDots)}mm;
+    height: ${dotsToMm(PRN4_LAYOUT.qrSizeDots)}mm;
+    background: #fff;
+  }
+  .barcode-label__qr svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .barcode-label__mrp {
+    top: ${dotsToMm(PRN4_LAYOUT.y.mrp)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 131)}mm;
+    width: ${dotsToMm(PRN4_LAYOUT.textBoxes.mrp.width)}mm;
+    height: ${dotsToMm(PRN4_LAYOUT.textBoxes.mrp.height)}mm;
+    color: #000;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 4.2pt;
+    line-height: 1;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .barcode-label__mrp-value {
+    text-decoration-line: line-through;
+    text-decoration-color: #000;
+    text-decoration-thickness: 0.35px;
+  }
+  .barcode-label__selling-price {
+    top: ${dotsToMm(PRN4_LAYOUT.y.price)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 164)}mm;
+    width: ${dotsToMm(PRN4_LAYOUT.textBoxes.price.width)}mm;
+    height: ${dotsToMm(PRN4_LAYOUT.textBoxes.price.height)}mm;
+    color: #000;
+    font-family: "Arial Black", Arial, Helvetica, sans-serif;
+    font-size: 6.4pt;
+    font-weight: 900;
+    line-height: 1;
+    text-align: right;
+    white-space: nowrap;
+  }
+  @media (max-width: 680px) {
+    .barcode-label-print__intro {
+      align-items: stretch;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .barcode-label-print__summary {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .barcode-label-print__specs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .barcode-label-print__copies {
+      grid-template-columns: 1fr;
+    }
+    .barcode-label-print__actions {
+      align-items: stretch;
+      flex-direction: column;
+      bottom: -24px;
+    }
+    .barcode-label-print__action-buttons {
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+  }
+`;
 
-  const barcode = product.barcode || product.SKU || product.sku || String(product.id || product._id);
-  const name = product.name || 'Product';
-  const price = product.salesPrice || product.MRP || product.mrp || 0;
+const productIdOf = (product) => String(product?.id || product?._id || '');
 
-  function handlePrint() {
-    const el = printRef.current;
-    if (!el) return;
-    const win = window.open('', '_blank');
-    win.document.write(`
-      <html><head><title>Labels</title>
-      <style>
-        body { font-family: sans-serif; margin: 0; padding: 8px; }
-        .label { width: 50mm; padding: 4mm; border: 1px dashed #ccc; display: inline-block; margin: 2mm; text-align: center; page-break-inside: avoid; }
-        .name { font-size: 10px; font-weight: 700; margin-bottom: 4px; }
-        .price { font-size: 11px; margin-top: 4px; }
-        .code { font-size: 9px; font-family: monospace; margin-top: 2px; }
-      </style></head><body>${el.innerHTML}</body></html>
-    `);
-    win.document.close();
-    win.focus();
-    win.print();
-    win.close();
+function readSavedProduct(response, originalProduct) {
+  const savedProduct =
+    response?.product ??
+    response?.data?.product ??
+    response?.data ??
+    response;
+  const barcode = savedProduct?.barcode;
+  if (!String(barcode ?? '').trim()) {
+    throw new Error(`The server did not return a saved barcode for ${originalProduct.name || 'this product'}`);
+  }
+  return { ...originalProduct, ...savedProduct, barcode: String(barcode) };
+}
+
+function getStoreNameLines(storeName) {
+  const words = String(storeName || '').trim().replace(/\s+/g, ' ').split(' ').filter(Boolean);
+  if (words.length < 2) return [words[0] || '', ''];
+
+  let bestSplit = 1;
+  let bestDifference = Infinity;
+  for (let split = 1; split < words.length; split += 1) {
+    const first = words.slice(0, split).join(' ');
+    const second = words.slice(split).join(' ');
+    const difference = Math.abs(first.length - second.length);
+    if (difference < bestDifference) {
+      bestDifference = difference;
+      bestSplit = split;
+    }
+  }
+  return [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+}
+
+export default function BarcodeLabelPrint({
+  product,
+  products: productsProp,
+  quantity = 1,
+  companyName = '',
+  onClose,
+  onBarcodeSaved,
+}) {
+  const sourceProducts = useMemo(() => {
+    const input = Array.isArray(productsProp)
+      ? productsProp
+      : product
+        ? [product]
+        : [];
+    const seen = new Set();
+    return input.filter((item) => {
+      const id = productIdOf(item);
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }, [product, productsProp]);
+
+  const defaultCopies =
+    Number.isInteger(Number(quantity)) && Number(quantity) > 0
+      ? Math.min(Number(quantity), MAX_COPIES_PER_PRODUCT)
+      : 1;
+  const [preparedProducts, setPreparedProducts] = useState([]);
+  const [copiesByProduct, setCopiesByProduct] = useState({});
+  const [qzConnecting, setQzConnecting] = useState(false);
+  const [qzError, setQzError] = useState('');
+  const [qzConnected, setQzConnected] = useState(false);
+  const [qzSigningMode, setQzSigningMode] = useState('');
+  const [barcodePrinters, setBarcodePrinters] = useState([]);
+  const [selectedPrinter, setSelectedPrinter] = useState(() => getSelectedBarcodePrinter());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
+  const [printError, setPrintError] = useState('');
+  const [printStatus, setPrintStatus] = useState('');
+  const [printing, setPrinting] = useState(false);
+  const [tsplTestError, setTsplTestError] = useState('');
+  const [tsplTestStatus, setTsplTestStatus] = useState('');
+  const [printingTsplTest, setPrintingTsplTest] = useState(false);
+  const [calibrationPrinted, setCalibrationPrinted] = useState(false);
+  const [calibrationConfirmed, setCalibrationConfirmed] = useState(false);
+  const labelRefs = useRef(new Map());
+
+  useEffect(() => () => {
+    if (isQZConnected()) {
+      disconnectQZ().catch((disconnectError) => {
+        console.error('Could not disconnect QZ Tray after closing barcode printing:', disconnectError);
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPreparedProducts([]);
+    setLoading(true);
+    setError('');
+    setWarning('');
+    setPrintError('');
+
+    const prepareProducts = async () => {
+      const results = await Promise.allSettled(
+        sourceProducts.map(async (sourceProduct) => {
+          const savedBarcode = String(sourceProduct.barcode ?? '');
+          if (savedBarcode.trim()) {
+            return { product: { ...sourceProduct, barcode: savedBarcode }, generated: false };
+          }
+
+          const id = productIdOf(sourceProduct);
+          if (!id) {
+            throw new Error(`Cannot generate a barcode for ${sourceProduct.name || 'a product without an ID'}`);
+          }
+          const saved = readSavedProduct(
+            await ensureProductBarcodeAPI(id),
+            sourceProduct,
+          );
+          return { product: saved, generated: true };
+        }),
+      );
+      const successful = results
+        .filter((result) => result.status === 'fulfilled')
+        .map((result) => result.value);
+      const generatedProducts = successful
+        .filter((result) => result.generated)
+        .map((result) => result.product);
+
+      if (generatedProducts.length > 0 && onBarcodeSaved) {
+        try {
+          await onBarcodeSaved(generatedProducts);
+        } catch {
+          if (!cancelled) {
+            setWarning('Barcode saved, but the product list could not be refreshed.');
+          }
+        }
+      }
+
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      if (!cancelled) {
+        setPreparedProducts(successful.map((result) => result.product));
+        setCopiesByProduct((current) => {
+          const next = { ...current };
+          successful.forEach(({ product: prepared }) => {
+            const id = productIdOf(prepared);
+            if (next[id] === undefined) next[id] = defaultCopies;
+          });
+          return next;
+        });
+      }
+    };
+
+    prepareProducts()
+      .catch((prepareError) => {
+        if (!cancelled) {
+          setError(prepareError.message || 'Could not prepare barcode labels.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultCopies, onBarcodeSaved, sourceProducts]);
+
+  const validCopies = preparedProducts.every((item) => {
+    const count = Number(copiesByProduct[productIdOf(item)] ?? defaultCopies);
+    return Number.isInteger(count) && count >= 1 && count <= MAX_COPIES_PER_PRODUCT;
+  });
+
+  const printLabels = useMemo(
+    () =>
+      preparedProducts.flatMap((preparedProduct) => {
+        const id = productIdOf(preparedProduct);
+        const count = Number(copiesByProduct[id] ?? defaultCopies);
+        if (!Number.isInteger(count) || count < 1 || count > MAX_COPIES_PER_PRODUCT) {
+          return [];
+        }
+        return Array.from({ length: count }, (_, copyIndex) => ({
+          product: preparedProduct,
+          key: `${id}-${copyIndex}`,
+        }));
+      }),
+    [copiesByProduct, defaultCopies, preparedProducts],
+  );
+
+  const pages = useMemo(() => {
+    const result = [];
+    for (let index = 0; index < printLabels.length; index += LABELS_PER_ROW) {
+      result.push(printLabels.slice(index, index + LABELS_PER_ROW));
+    }
+    return result;
+  }, [printLabels]);
+
+  const previewRows = useMemo(
+    () =>
+      pages.map((page) => [
+        ...Array(LABELS_PER_ROW - page.length).fill(null),
+        ...page.slice().reverse(),
+      ]),
+    [pages],
+  );
+
+  function handleCopyCountChange(id, value) {
+    setCopiesByProduct((current) => ({ ...current, [id]: value }));
   }
 
-  const labels = Array.from({ length: Math.min(Math.max(quantity, 1), 100) }, (_, i) => i);
+  async function handleConnectQZ() {
+    setQzConnecting(true);
+    setQzError('');
+    try {
+      const connection = await connectQZ();
+      setQzConnected(true);
+      const printers = await getBarcodePrinters();
+      if (printers.length === 0) {
+        throw new Error('QZ Tray connected, but no Windows printers were found.');
+      }
+      const savedPrinter = getSelectedBarcodePrinter();
+      const nextPrinter = printers.includes(savedPrinter)
+        ? savedPrinter
+        : printers.find((name) => /TVS.*LP\s*46\s*NEO/i.test(name)) || printers[0];
+      selectBarcodePrinter(nextPrinter);
+      const printStatus = await getBarcodePrintStatus(nextPrinter);
+      if (!printStatus.connected || !printStatus.printerDetected) {
+        throw new Error('The selected barcode printer is no longer available in QZ Tray.');
+      }
+      setBarcodePrinters(printers);
+      setSelectedPrinter(nextPrinter);
+      setCalibrationPrinted(false);
+      setCalibrationConfirmed(false);
+      setQzSigningMode(connection.signed ? 'signed' : 'trust-prompt');
+    } catch (connectionError) {
+      setQzConnected(isQZConnected());
+      setQzError(
+        connectionError.message ||
+          'Could not connect to QZ Tray. Start QZ Tray on this computer and try again.',
+      );
+    } finally {
+      setQzConnecting(false);
+    }
+  }
+
+  function handlePrinterChange(event) {
+    try {
+      const printer = selectBarcodePrinter(event.target.value);
+      setSelectedPrinter(printer);
+      setCalibrationPrinted(false);
+      setCalibrationConfirmed(false);
+      setQzError('');
+    } catch (selectionError) {
+      setQzError(selectionError.message || 'Could not save the barcode printer selection.');
+    }
+  }
+
+  async function handlePrintTsplTest() {
+    if (!qzConnected || !selectedPrinter || !barcodePrinters.includes(selectedPrinter)) {
+      setTsplTestError('Connect to QZ Tray and select a barcode printer before printing.');
+      return;
+    }
+
+    setTsplTestError('');
+    setTsplTestStatus('');
+    setPrintingTsplTest(true);
+    try {
+      const result = await printTsplTestLabel(selectedPrinter);
+      setTsplTestStatus(
+        `TSPL test label submitted to ${result.printerName}. Confirm the output on the printer.`,
+      );
+    } catch (requestError) {
+      setTsplTestError(
+        requestError.message || 'QZ Tray could not submit the TSPL test label.',
+      );
+    } finally {
+      setPrintingTsplTest(false);
+    }
+  }
+
+  async function handlePrint(calibrationOnly = false) {
+    if (printing || !printLabels.length) return;
+    if (calibrationOnly && preparedProducts.length < LABELS_PER_ROW) {
+      setPrintError('Select at least four different products for a calibration row.');
+      return;
+    }
+    if (!qzConnected || !selectedPrinter) {
+      setPrintError('Connect to QZ Tray and select a barcode printer before printing.');
+      return;
+    }
+
+    setPrintError('');
+    setPrintStatus('');
+    setPrinting(true);
+    const labelsToPrint = calibrationOnly
+      ? preparedProducts.slice(0, LABELS_PER_ROW).map((item) => ({
+        product: item,
+        productId: productIdOf(item),
+      }))
+      : printLabels.map(({ product: item }) => ({
+        product: item,
+        productId: productIdOf(item),
+      }));
+    let acceptedLabels = 0;
+
+    try {
+      const rows = await renderPrn4EplRows(
+        labelsToPrint,
+        labelRefs.current,
+      );
+      for (const row of rows) {
+        const result = await printBarcodeLabels({
+          eplCommands: row.commands,
+          labels: row.labels,
+          printerName: selectedPrinter,
+        });
+        if (
+          !result ||
+          result.status !== 'submitted' ||
+          Number(result.labelsQueued) !== row.labels
+        ) {
+          throw new Error('QZ Tray did not confirm this PRN4 EPL label submission.');
+        }
+        acceptedLabels += row.labels;
+      }
+      if (calibrationOnly) {
+        setCalibrationPrinted(true);
+        setCalibrationConfirmed(false);
+      }
+      setPrintStatus(
+        `${acceptedLabels} PRN4 labels submitted to QZ Tray for ${selectedPrinter}. Physical output is not yet verified.`,
+      );
+    } catch (requestError) {
+      const message = acceptedLabels
+        ? `Printing stopped after ${acceptedLabels} of ${labelsToPrint.length} labels were submitted. The last request may have reached Windows; verify the printer before retrying. `
+        : '';
+      setPrintError(
+        `${message}${requestError.message || 'QZ Tray could not submit the PRN4 labels.'}`,
+      );
+    } finally {
+      setPrinting(false);
+    }
+  }
+
+  const canPrint =
+    !loading &&
+    !error &&
+    !qzConnecting &&
+    !qzError &&
+    qzConnected &&
+    Boolean(selectedPrinter) &&
+    barcodePrinters.includes(selectedPrinter) &&
+    Boolean(String(companyName).trim()) &&
+    validCopies &&
+    preparedProducts.length <= MAX_PRODUCTS_PER_JOB &&
+    printLabels.length <= MAX_LABELS_PER_JOB &&
+    printLabels.length > 0;
+  const canPrintCalibration = canPrint && preparedProducts.length >= LABELS_PER_ROW;
+  const printerStatus = qzConnecting
+    ? 'Connecting to QZ Tray'
+    : qzError
+      ? 'Connection failed'
+      : qzConnected && selectedPrinter && barcodePrinters.includes(selectedPrinter)
+        ? 'Barcode printer detected'
+        : qzConnected
+          ? 'Select a barcode printer'
+          : 'QZ Tray disconnected';
+  const storeNameLines = getStoreNameLines(companyName);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-        <Button variant="secondary" onClick={onClose}>
-          Close
-        </Button>
-        <Button variant="primary" onClick={handlePrint}>
-          Print Labels
-        </Button>
-      </div>
-      <div ref={printRef} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {labels.map((i) => (
-          <div key={i} className="label" style={{ width: 180, padding: 12, border: '1px dashed var(--border)', textAlign: 'center' }}>
-            <div className="name" style={{ fontSize: 11, fontWeight: 700, marginBottom: 6 }}>{name}</div>
-            <QRCodeSVG value={barcode} size={80} level="M" />
-            <div className="code" style={{ fontSize: 10, fontFamily: 'monospace', marginTop: 4 }}>{barcode}</div>
-            <div className="price" style={{ fontSize: 12, marginTop: 4 }}>{formatCurrency(price)}</div>
+    <div className="barcode-label-print">
+      <style>{LABEL_PREVIEW_STYLES}</style>
+      <header className="barcode-label-print__intro">
+        <div className="barcode-label-print__intro-main">
+          <span className="barcode-label-print__intro-icon" aria-hidden="true">
+            <FiPrinter />
+          </span>
+          <div>
+            <span className="barcode-label-print__eyebrow">Barcode label station</span>
+            <h2>Prepare print run</h2>
+            <p className="barcode-label-print__intro-copy">
+              Set copies, review the four-column preview, then send labels to your printer.
+            </p>
           </div>
-        ))}
+        </div>
+        <div
+          className="barcode-label-print__summary"
+          role="group"
+          aria-label="Print job summary"
+        >
+          <div className="barcode-label-print__metric">
+            <strong>{preparedProducts.length}</strong><span>Products</span>
+          </div>
+          <div className="barcode-label-print__metric">
+            <strong>{printLabels.length}</strong><span>Labels</span>
+          </div>
+          <div className="barcode-label-print__metric">
+            <strong>{previewRows.length}</strong><span>Rows</span>
+          </div>
+        </div>
+      </header>
+
+      <section
+        aria-label="QZ Tray barcode printer"
+        className="barcode-label-print__section barcode-label-print__printer-settings"
+      >
+        <div className="barcode-label-print__section-heading">
+          <div>
+            <span className="barcode-label-print__eyebrow">QZ Tray</span>
+            <h3 className="barcode-label-print__section-title">Barcode printer connection</h3>
+          </div>
+          <span
+            className={`barcode-label-print__status ${qzConnected && selectedPrinter && barcodePrinters.includes(selectedPrinter) ? 'barcode-label-print__status--ready' : 'barcode-label-print__status--setup'}`}
+          >
+            {printerStatus}
+          </span>
+        </div>
+        <div className="barcode-label-print__section-body">
+          <div className="barcode-label-print__printer-identity">
+            <FiPrinter aria-hidden="true" />
+            <span>
+              {selectedPrinter || 'No barcode printer selected'} · 203 DPI
+            </span>
+          </div>
+          <div className="barcode-label-print__specs" aria-label="PRN4 print dimensions">
+            <div className="barcode-label-print__spec">
+              <span>Print width</span>
+              <strong>{PRN4_LAYOUT.printWidthDots} dots · {MEDIA_WIDTH_MM.toFixed(1)} mm</strong>
+            </div>
+            <div className="barcode-label-print__spec">
+              <span>Label size</span>
+              <strong>{PRN4_LAYOUT.labelWidthDots} × {PRN4_LAYOUT.labelHeightDots} dots · nominal 25 × 25 mm</strong>
+            </div>
+            <div className="barcode-label-print__spec">
+              <span>Vertical gap</span>
+              <strong>{PRN4_LAYOUT.verticalGapDots} dots · {dotsToMm(PRN4_LAYOUT.verticalGapDots).toFixed(2)} mm</strong>
+            </div>
+            <div className="barcode-label-print__spec">
+              <span>Row pitch</span>
+              <strong>{PRN4_LAYOUT.labelHeightDots + PRN4_LAYOUT.verticalGapDots} dots · {ROW_PITCH_MM.toFixed(2)} mm</strong>
+            </div>
+          </div>
+          <p className="barcode-label-print__note">
+            QZ Tray sends PRN4 EPL with the saved product barcode inside a monochrome QR graphic. The original four-column X positions and media feed are retained. The installed TVS driver must accept raw EPL; thermal bill printing is separate.
+          </p>
+          <div className="barcode-label-print__printer-controls">
+            <label>
+              Barcode printer
+              <select
+                aria-label="Barcode printer"
+                value={selectedPrinter}
+                onChange={handlePrinterChange}
+                disabled={!qzConnected || barcodePrinters.length === 0}
+              >
+                {!selectedPrinter && <option value="">Select a printer</option>}
+                {barcodePrinters.map((printer) => (
+                  <option value={printer} key={printer}>{printer}</option>
+                ))}
+              </select>
+            </label>
+            <Button
+              variant="secondary"
+              icon={<FiPrinter />}
+              onClick={handleConnectQZ}
+              disabled={qzConnecting}
+            >
+              {qzConnecting ? 'Connecting…' : qzConnected ? 'Refresh Printers' : 'Connect QZ Tray'}
+            </Button>
+          </div>
+          {qzConnecting && (
+            <div role="status" className="barcode-label-print__message">
+              Connecting to QZ Tray and discovering printers…
+            </div>
+          )}
+          {qzError && (
+            <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+              {qzError}
+            </div>
+          )}
+          {qzConnected && barcodePrinters.length > 0 && (
+            <div className="barcode-label-print__message">
+              QZ Tray is connected. Select the TVS label printer here; thermal bill printer settings are unaffected.
+            </div>
+          )}
+          {qzConnected && qzSigningMode === 'trust-prompt' && (
+            <div className="barcode-label-print__message barcode-label-print__warning">
+              Production signing is not configured. QZ Tray may ask you to trust this site and confirm print requests.
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section
+        className="barcode-label-print__section"
+        aria-label="TSPL test label preview"
+      >
+        <div className="barcode-label-print__section-heading">
+          <div>
+            <span className="barcode-label-print__eyebrow">TSPL test</span>
+            <h3 className="barcode-label-print__section-title">Printer test label preview</h3>
+            <p>50 × 25 mm · TEST ITEM · Code 128: 12345678</p>
+          </div>
+          <Button
+            variant="secondary"
+            icon={<FiPrinter />}
+            onClick={handlePrintTsplTest}
+            loading={printingTsplTest}
+            disabled={
+              !qzConnected ||
+              !selectedPrinter ||
+              !barcodePrinters.includes(selectedPrinter)
+            }
+          >
+            Print TSPL test label
+          </Button>
+        </div>
+        <div className="barcode-label-print__section-body">
+          <p className="barcode-label-print__note">
+            This test uses TSPL on the selected QZ Tray printer. The product-label
+            preview below is rendered as PRN4/EPL; printing actual labels still uses
+            the existing four-column EPL job.
+          </p>
+          {tsplTestError && (
+            <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+              {tsplTestError}
+            </div>
+          )}
+          {tsplTestStatus && (
+            <div role="status" className="barcode-label-print__message barcode-label-print__success">
+              {tsplTestStatus}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {preparedProducts.length > 0 && (
+        <section
+          aria-label="Product copy quantities"
+          className="barcode-label-print__section"
+        >
+          <div className="barcode-label-print__section-heading">
+            <div>
+              <span className="barcode-label-print__eyebrow">Print quantity</span>
+              <h3 className="barcode-label-print__section-title">Copies per product</h3>
+              <p>Choose 1–{MAX_COPIES_PER_PRODUCT} copies for each selected product.</p>
+            </div>
+            <span className="barcode-label-print__status">
+              {printLabels.length} {printLabels.length === 1 ? 'label' : 'labels'}
+            </span>
+          </div>
+          <div className="barcode-label-print__copies">
+            {preparedProducts.map((item) => {
+              const id = productIdOf(item);
+              return (
+                <label key={id} className="barcode-label-print__copy-row">
+                  <span className="barcode-label-print__copy-name" title={item.name}>
+                    {item.name}
+                  </span>
+                  <span className="barcode-label-print__copy-control">
+                    Copies
+                    <input
+                      type="number"
+                      min="1"
+                      max={MAX_COPIES_PER_PRODUCT}
+                      step="1"
+                      value={copiesByProduct[id] ?? defaultCopies}
+                      onChange={(event) => handleCopyCountChange(id, event.target.value)}
+                      aria-label={`Copies for ${item.name}`}
+                    />
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {loading && (
+        <div role="status" className="barcode-label-print__message">
+          Preparing saved product barcodes…
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+          {error}
+        </div>
+      )}
+      {warning && (
+        <div role="status" className="barcode-label-print__message barcode-label-print__warning">
+          {warning}
+        </div>
+      )}
+      {printError && (
+        <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+          {printError}
+        </div>
+      )}
+      {printStatus && (
+        <div role="status" className="barcode-label-print__message barcode-label-print__success">
+          <FiCheckCircle aria-hidden="true" />
+          <span>{printStatus}</span>
+        </div>
+      )}
+      {preparedProducts.length > 0 && preparedProducts.length < LABELS_PER_ROW && (
+        <div className="barcode-label-print__message">
+          The calibration test needs four different products in one row. Select at least four products to enable it.
+        </div>
+      )}
+      {calibrationPrinted && (
+        <label className="barcode-label-print__confirmation">
+          <input
+            type="checkbox"
+            checked={calibrationConfirmed}
+            onChange={(event) => setCalibrationConfirmed(event.target.checked)}
+          />
+          <span>I physically verified the four-column order, label size, row pitch, and QR scans.</span>
+        </label>
+      )}
+      {!loading && !String(companyName).trim() && (
+        <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+          Store name is unavailable. Check the company settings before printing.
+        </div>
+      )}
+      {!validCopies && (
+        <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+          Enter a whole number of copies from 1 to {MAX_COPIES_PER_PRODUCT} for each product.
+        </div>
+      )}
+      {(preparedProducts.length > MAX_PRODUCTS_PER_JOB ||
+        printLabels.length > MAX_LABELS_PER_JOB) && (
+        <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+          A barcode job supports at most {MAX_PRODUCTS_PER_JOB} products and {MAX_LABELS_PER_JOB} labels. Reduce the selection or copy counts and print in smaller jobs.
+        </div>
+      )}
+
+      <section
+        className="barcode-label-print__section"
+        aria-label="EPL product label preview"
+      >
+        <div className="barcode-label-print__section-heading">
+          <div>
+            <span className="barcode-label-print__eyebrow">Review before printing</span>
+            <h3 className="barcode-label-print__section-title">EPL product label preview</h3>
+            <p>Four labels per row · unused positions remain blank</p>
+          </div>
+        </div>
+        <div className="barcode-label-print__section-body">
+          <div className="barcode-label-print__preview">
+            <div className="barcode-label-print__sheets">
+          {previewRows.map((row, pageIndex) => (
+            <div className="barcode-label-sheet" key={`page-${pageIndex}`}>
+              {row.map((entry, columnIndex) => {
+                if (!entry) {
+                  return (
+                    <div
+                      className="barcode-label barcode-label--empty"
+                      key={`blank-${pageIndex}-${columnIndex}`}
+                      aria-hidden="true"
+                    />
+                  );
+                }
+                const { product: item, key } = entry;
+                const barcode = String(item.barcode);
+                const mrp = item.MRP ?? item.mrp;
+                const sellingPrice = item.sellingPrice ?? item.salesPrice;
+                const discountedSellingPrice =
+                  sellingPrice === null || sellingPrice === undefined
+                    ? null
+                    : getDiscountedSalesPrice(item);
+                return (
+                  <div
+                    className="barcode-label"
+                    key={key}
+                    ref={(element) => {
+                      const id = productIdOf(item);
+                      if (element && !labelRefs.current.has(id)) {
+                        labelRefs.current.set(id, element);
+                      } else if (!element && labelRefs.current.get(id)) {
+                        labelRefs.current.delete(id);
+                      }
+                    }}
+                  >
+                    <span className="barcode-label__store-first">
+                      {storeNameLines[0]}
+                    </span>
+                    <span className="barcode-label__store-second">
+                      {storeNameLines[1]}
+                    </span>
+                    <div className="barcode-label__product">{item.name}</div>
+                    <div
+                      className="barcode-label__qr"
+                      role="img"
+                      aria-label={`QR code ${barcode} for ${item.name}`}
+                    >
+                      <QRCodeSVG
+                        value={barcode}
+                        size={PRN4_LAYOUT.qrSizeDots}
+                        level="L"
+                        includeMargin
+                      />
+                    </div>
+                    <div className="barcode-label__mrp">
+                      MRP:{' '}
+                      <span className="barcode-label__mrp-value">
+                        {mrp === null || mrp === undefined ? '—' : `${formatCurrency(mrp)}/-`}
+                      </span>
+                    </div>
+                    <div className="barcode-label__selling-price">
+                      RS : {discountedSellingPrice === null
+                        ? '—'
+                        : `${formatCurrency(discountedSellingPrice)}/-`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="barcode-label-print__actions">
+        <p className="barcode-label-print__action-note">
+          {calibrationConfirmed
+            ? 'Calibration verified. Bulk printing is ready.'
+            : 'Print and verify one calibration row before bulk printing.'}
+        </p>
+        <div className="barcode-label-print__action-buttons">
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Button
+            variant="secondary"
+            icon={<FiPrinter />}
+            onClick={() => handlePrint(true)}
+            disabled={!canPrintCalibration || printing}
+          >
+            {printing ? 'Sending…' : 'Print Calibration Row'}
+          </Button>
+          <Button
+            variant="primary"
+            icon={<FiPrinter />}
+            onClick={() => handlePrint()}
+            disabled={!canPrint || !calibrationConfirmed || printing}
+          >
+            {printing ? 'Sending…' : 'Print All Labels'}
+          </Button>
+        </div>
       </div>
     </div>
   );

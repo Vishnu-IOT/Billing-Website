@@ -160,8 +160,11 @@ const usePOSStore = create((set, get) => ({
           paidQuantity: item.paidQuantity,
           freeQuantity: item.freeQuantity,
           totalQuantity: item.totalQuantity,
+          discountAmount: toFloat(item.discountAmount || 0),
           offerId: item.offerId,
           offerName: item.offerName,
+          promotionName: item.promotionName || item.offerName,
+          itemRole: item.itemRole || "",
           expiryDate: item.expiryDate || "",
           serialNumber: item.serialNumber || "",
           notes: item.notes || "",
@@ -191,6 +194,58 @@ const usePOSStore = create((set, get) => ({
 
       items.forEach((item) => {
         if (!item) return;
+
+        if (
+          item.cartItemType === "QUICK_SALE" ||
+          item.itemType === "QUICK_SALE"
+        ) {
+          const productName =
+            item.productName ||
+            item.productNameSnapshot ||
+            item.product_name ||
+            item.name ||
+            "";
+          const barcode = item.barcode || item.barcodeSnapshot || "";
+          const identityKey =
+            item.identityKey ||
+            (String(barcode).trim()
+              ? `barcode:${String(barcode).trim().toUpperCase()}`
+              : `name:${String(productName)
+                  .normalize("NFKC")
+                  .trim()
+                  .replace(/\s+/g, " ")
+                  .toLocaleLowerCase("en-IN")}`);
+          updated.push(
+            calcQuickSaleItemRow({
+              ...item,
+              cartLineId: item.cartLineId || createCartLineId(),
+              cartItemType: "QUICK_SALE",
+              identityKey,
+              productName,
+              barcode,
+              mrp: item.mrp ?? item.MRP ?? 0,
+              price: item.price ?? item.sellingPrice ?? item.rate ?? 0,
+              quantity: item.quantity ?? 1,
+              quickSaleAliasId:
+                item.quickSaleAliasId || item.alias?.id || null,
+              quickSaleTaxRate:
+                item.quickSaleTaxRate ??
+                item.taxPercentage ??
+                item.alias?.verifiedTaxRate ??
+                null,
+              quickSalePriceType:
+                item.quickSalePriceType ??
+                item.priceTypeSnapshot ??
+                item.alias?.verifiedPriceType ??
+                null,
+              gstVerificationStatus:
+                item.gstVerificationStatus ||
+                item.alias?.gstVerificationStatus ||
+                "GST_PENDING",
+            }),
+          );
+          return;
+        }
 
         const productId = String(
           item.productId || item.product_id || item.id || "",
@@ -240,8 +295,11 @@ const usePOSStore = create((set, get) => ({
           paidQuantity: item.paidQuantity,
           freeQuantity: item.freeQuantity,
           totalQuantity: item.totalQuantity,
+          discountAmount: toFloat(item.discountAmount || 0),
           offerId: item.offerId,
           offerName: item.offerName,
+          promotionName: item.promotionName || item.offerName,
+          itemRole: item.itemRole || "",
           expiryDate: item.expiryDate || item.expiry_date || "",
           serialNumber: item.serialNumber || item.serial_number || "",
           notes: item.notes || "",
@@ -564,7 +622,11 @@ const usePOSStore = create((set, get) => ({
 
   /* ── Setters ── */
   setCustomerInfo: (info) =>
-    set((state) => ({ customerInfo: { ...state.customerInfo, ...info } })),
+    set((state) => {
+      const updates =
+        typeof info === "function" ? info(state.customerInfo) : info;
+      return { customerInfo: { ...state.customerInfo, ...(updates || {}) } };
+    }),
 
   setPaymentMethod: (method) => set({ paymentMethod: method }),
 

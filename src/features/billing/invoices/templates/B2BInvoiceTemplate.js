@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import useSettingsStore from '../../../../store/settingsStore-DB';
 import useBillTemplateStore from '../../../../store/billTemplateStore';
+import { formatTime12Hour } from '../../../../utils/date';
 import { getEnabledColumns, renderColumnValue } from './itemColumnsConfig';
 import './B2BInvoiceTemplate.css';
 
@@ -137,6 +138,10 @@ const B2BInvoiceTemplate = ({ invoice, company, settings: overrideSettings, colu
           <div className="meta-row">
             <span className="meta-label">Invoice Date</span>
             <span className="meta-value">{new Date(invoice.date).toLocaleDateString('en-IN')}</span>
+          </div>
+          <div className="meta-row">
+            <span className="meta-label">Invoice Time</span>
+            <span className="meta-value">{formatTime12Hour(invoice.createdAt)}</span>
           </div>
           <div className="meta-row">
             <span className="meta-label">Document Type</span>

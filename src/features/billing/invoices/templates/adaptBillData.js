@@ -103,6 +103,7 @@ export function adaptBillToInvoice(bill, party, items, company) {
     invoice: {
       invoiceNumber: bill.invoiceNumber,
       date: bill.saleDate || bill.createdAt,
+      createdAt: bill.createdAt,
       dueDate: bill.dueDate,
       billType: bill.bill_type,
 

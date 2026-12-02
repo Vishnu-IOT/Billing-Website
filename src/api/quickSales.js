@@ -40,6 +40,21 @@ export async function fetchQuickSaleAliasAuditAPI(aliasId) {
   }
 }
 
+export async function fetchQuickSaleProductBatchesAPI(aliasId, productId) {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/quick-sales/aliases/${aliasId}/batches`,
+      {
+        ...getAuthHeaders(),
+        params: { productId },
+      },
+    );
+    return response.data?.data || [];
+  } catch (error) {
+    throw new Error(getErrorMessage(error, 'Could not load product batches'));
+  }
+}
+
 async function updateQuickSaleAlias(aliasId, action, payload, method = 'patch') {
   try {
     const url = `${BASE_URL}/quick-sales/aliases/${aliasId}/${action}`;
@@ -55,8 +70,8 @@ async function updateQuickSaleAlias(aliasId, action, payload, method = 'patch') 
 export const verifyQuickSaleGstAPI = (aliasId, payload) =>
   updateQuickSaleAlias(aliasId, 'verify-gst', payload);
 
-export const mapQuickSaleAliasAPI = (aliasId, productId) =>
-  updateQuickSaleAlias(aliasId, 'mapping', { productId });
+export const mapQuickSaleAliasAPI = (aliasId, productId, batchId) =>
+  updateQuickSaleAlias(aliasId, 'mapping', { productId, batchId });
 
 export const reviewQuickSaleAliasAPI = (aliasId) =>
   updateQuickSaleAlias(aliasId, 'review', {});

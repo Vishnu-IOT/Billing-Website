@@ -10,6 +10,27 @@ export function formatDate(dateStr) {
   });
 }
 
+export function formatTime12Hour(dateTime) {
+  if (
+    dateTime === null ||
+    dateTime === undefined ||
+    (typeof dateTime !== 'string' &&
+      typeof dateTime !== 'number' &&
+      !(dateTime instanceof Date)) ||
+    (typeof dateTime === 'string' && !dateTime.trim())
+  ) {
+    return '—';
+  }
+
+  const date = dateTime instanceof Date ? dateTime : new Date(dateTime);
+  if (Number.isNaN(date.getTime())) return '—';
+
+  const hour = date.getHours();
+  const hour12 = hour % 12 || 12;
+  const period = hour < 12 ? 'AM' : 'PM';
+  return `${String(hour12).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')} ${period}`;
+}
+
 export function formatDateShort(dateStr) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);

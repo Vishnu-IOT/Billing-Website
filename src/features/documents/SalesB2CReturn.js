@@ -38,6 +38,9 @@ const RETURN_CONDITIONS = [
 ];
 const initialAllocation = () => ({ id: 'initial', quantity: '', returnCondition: '' });
 const getAllocations = (selection) => selection.allocations || [initialAllocation()];
+const toCents = (amount) =>
+  Math.round((Number(amount || 0) + Number.EPSILON) * 100);
+const fromCents = (cents) => Number((cents / 100).toFixed(2));
 
 export default function SalesB2CReturn({ searchParams }) {
   const companies = useAppStore((state) => state.companies);
@@ -107,21 +110,40 @@ export default function SalesB2CReturn({ searchParams }) {
     [invoice, selectedItems],
   );
 
-  const estimatedCredit = useMemo(
-    () =>
-      (invoice?.items || []).reduce((total, item) => {
+  const estimatedReturnBreakdown = useMemo(
+    () => {
+      const amounts = {
+        grossReturnedAmount: 0,
+        returnCreditRestoredAmount: 0,
+        loyaltyRedemptionRestoredAmount: 0,
+        returnedAmount: 0,
+      };
+      const addProportionalAmounts = (allocation, ratio) => {
+        Object.keys(amounts).forEach((key) => {
+          const amountKey =
+            key === 'grossReturnedAmount'
+              ? 'remainingGrossAmount'
+              : key === 'returnCreditRestoredAmount'
+                ? 'remainingReturnCreditAmount'
+                : key === 'loyaltyRedemptionRestoredAmount'
+                  ? 'remainingLoyaltyRedemptionAmount'
+                  : 'remainingReturnAmount';
+          const amountCents = Math.max(0, toCents(allocation[amountKey]));
+          amounts[key] += Math.round(amountCents * ratio);
+        });
+      };
+      (invoice?.items || []).forEach((item) => {
         const selection = selectedItems[getReturnItemKey(item)] || {};
-        const soldQuantity = Number(item.quantity) || 0;
-        const lineAmount =
-          item.itemType === 'QUICK_SALE'
-            ? Number(item.netAmount) || 0
-            : Number(item.netRate) || 0;
-        if (soldQuantity <= 0) return total;
+        const remainingQuantity =
+          Number(item.remainingReturnableQuantity) || 0;
+        if (remainingQuantity <= 0) return;
+        const allocation = item.returnAllocation || {};
         if (item.itemType === 'QUICK_SALE') {
           const quantity = Number(selection.quantity);
-          return Number.isFinite(quantity) && quantity > 0
-            ? total + lineAmount * quantity / soldQuantity
-            : total;
+          if (!Number.isFinite(quantity) || quantity <= 0) return;
+          const ratio = Math.min(1, quantity / remainingQuantity);
+          addProportionalAmounts(allocation, ratio);
+          return;
         }
         const unit = String(selection.quantityUnit || item.quantityUnit || 'PCS').toUpperCase();
         const allocatedQuantity = getAllocations(selection).reduce((sum, allocation) => {
@@ -129,10 +151,42 @@ export default function SalesB2CReturn({ searchParams }) {
           if (!Number.isFinite(quantity) || quantity <= 0) return sum;
           return sum + (unit === 'GRAM' ? quantity / 1000 : quantity);
         }, 0);
-        return total + lineAmount * allocatedQuantity / soldQuantity;
-      }, 0),
+        if (allocatedQuantity <= 0) return;
+        const ratio = Math.min(1, allocatedQuantity / remainingQuantity);
+        addProportionalAmounts(allocation, ratio);
+      });
+      return Object.fromEntries(
+        Object.entries(amounts).map(([key, amountCents]) => [
+          key,
+          fromCents(amountCents),
+        ]),
+      );
+    },
     [invoice, selectedItems],
   );
+  const remainingTenderAmount = Number(invoice?.remainingReturnableAmount);
+  const estimatedCreditCents = Number.isFinite(remainingTenderAmount)
+    ? Math.min(
+        Math.max(0, toCents(estimatedReturnBreakdown.returnedAmount)),
+        Math.max(0, toCents(remainingTenderAmount)),
+      )
+    : Math.max(0, toCents(estimatedReturnBreakdown.returnedAmount));
+  const estimatedCredit = fromCents(estimatedCreditCents);
+  const estimatedLoyaltyPoints = useMemo(() => {
+    const points = Number(invoice?.loyaltyPointsRedeemed) || 0;
+    const previouslyRestored = Number(invoice?.loyaltyPointsAlreadyRestored) || 0;
+    const redemptionAmount = Number(invoice?.loyaltyRedemptionAmount) || 0;
+    if (points <= 0 || redemptionAmount <= 0) return 0;
+    const priorEquivalentValue =
+      (redemptionAmount * previouslyRestored) / points;
+    const targetPoints = Math.floor(
+      (points *
+        (priorEquivalentValue +
+          estimatedReturnBreakdown.loyaltyRedemptionRestoredAmount)) /
+        redemptionAmount,
+    );
+    return Math.max(0, targetPoints - previouslyRestored);
+  }, [estimatedReturnBreakdown.loyaltyRedemptionRestoredAmount, invoice]);
 
   function updateSelection(item, patch) {
     setReceipt(null);
@@ -224,7 +278,7 @@ export default function SalesB2CReturn({ searchParams }) {
       toast.error('Enter a return quantity for at least one item');
       return;
     }
-    if (estimatedCredit <= 0) {
+    if (estimatedReturnBreakdown.grossReturnedAmount <= 0) {
       toast.error('Selected items do not have a refundable amount');
       return;
     }
@@ -243,7 +297,11 @@ export default function SalesB2CReturn({ searchParams }) {
         key,
       );
       setReceipt(created);
-      toast.success('Sales return recorded and credit barcode created');
+      toast.success(
+        Number(created?.totalAmount) > 0
+          ? 'Sales return recorded and credit barcode created'
+          : 'Sales return recorded and redeemed balances restored',
+      );
       if (chosenItems.some((item) => item.saleItemId != null)) {
         try {
           await refreshProductsAfterInventoryChange('Sales return');
@@ -346,6 +404,19 @@ export default function SalesB2CReturn({ searchParams }) {
                 <div className="b2c-return-original-total">
                   <small>Original invoice value</small>
                   <strong>{formatCurrency(invoice.totalAmount)}</strong>
+                  {Number(invoice.returnCreditAmount) > 0 && (
+                    <small>
+                      Return credit used: {formatCurrency(invoice.returnCreditAmount)}
+                    </small>
+                  )}
+                  {Number(invoice.loyaltyRedemptionAmount) > 0 && (
+                    <small>
+                      Loyalty redeemed: {formatCurrency(invoice.loyaltyRedemptionAmount)}
+                    </small>
+                  )}
+                  <small>
+                    Final payable: {formatCurrency(invoice.finalPayableAmount)}
+                  </small>
                 </div>
               </div>
             </div>
@@ -643,14 +714,30 @@ export default function SalesB2CReturn({ searchParams }) {
               </div>
             </div>
             <div className="b2c-return-summary__amount">
-              <small>Estimated return credit</small>
+              <small>Estimated new store credit</small>
               <strong>{formatCurrency(estimatedCredit)}</strong>
-              <span>{chosenItems.length} {chosenItems.length === 1 ? 'item' : 'items'} · based on original invoice line prices</span>
+              <span>
+                {chosenItems.length} {chosenItems.length === 1 ? 'item' : 'items'} selected
+              </span>
+              <div className="b2c-return-summary__breakdown">
+                <span>Returned value <strong>{formatCurrency(estimatedReturnBreakdown.grossReturnedAmount)}</strong></span>
+                <span>Return credit restored <strong>{formatCurrency(estimatedReturnBreakdown.returnCreditRestoredAmount)}</strong></span>
+                <span>Loyalty value restored <strong>{formatCurrency(estimatedReturnBreakdown.loyaltyRedemptionRestoredAmount)}</strong></span>
+                <span>Loyalty points restored <strong>{estimatedLoyaltyPoints}</strong></span>
+                <small>
+                  New store credit is returned value less redeemed balances and is capped by the remaining tender paid.
+                </small>
+              </div>
             </div>
             <Button
               type="submit"
               variant="primary"
-              disabled={saving || chosenItems.length === 0 || estimatedCredit <= 0 || hasUnverifiedCondition}
+              disabled={
+                saving ||
+                chosenItems.length === 0 ||
+                estimatedReturnBreakdown.grossReturnedAmount <= 0 ||
+                hasUnverifiedCondition
+              }
               icon={<FiCheckCircle />}
             >
               {saving ? 'Processing Return…' : 'Process Return & Create Credit'}
@@ -663,7 +750,14 @@ export default function SalesB2CReturn({ searchParams }) {
         <section className="b2c-return-receipt">
           <div className="b2c-return-success">
             <span><FiCheckCircle /></span>
-            <div><strong>Return recorded successfully</strong><small>Store credit has been created. Print or save the credit receipt below.</small></div>
+            <div>
+              <strong>Return recorded successfully</strong>
+              <small>
+                {Number(receipt.totalAmount) > 0
+                  ? 'Store credit has been created. Print or save the credit receipt below.'
+                  : 'No new store credit was due; redeemed credit and loyalty balances were restored.'}
+              </small>
+            </div>
           </div>
           <ThermalSalesReturnBill
             receipt={receipt}

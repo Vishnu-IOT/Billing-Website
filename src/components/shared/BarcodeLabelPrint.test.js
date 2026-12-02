@@ -1,0 +1,469 @@
+import React from 'react';
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ensureProductBarcodeAPI } from '../../api/products';
+import {
+  connectQZ,
+  getBarcodePrinters,
+  getBarcodePrintStatus,
+  getSelectedBarcodePrinter,
+  printBarcodeLabels,
+  printTsplTestLabel,
+  selectBarcodePrinter,
+} from '../../services/qzBarcodePrintService';
+import { renderPrn4EplRows } from '../../utils/prn4Epl';
+import BarcodeLabelPrint from './BarcodeLabelPrint';
+
+jest.mock('qrcode.react', () => {
+  const React = require('react');
+  return {
+    QRCodeCanvas: ({ size }) => React.createElement('canvas', {
+      width: size,
+      height: size,
+    }),
+    QRCodeSVG: ({ size }) => React.createElement('svg', {
+      width: size,
+      height: size,
+    }),
+  };
+});
+
+jest.mock('../../api/products', () => ({
+  ensureProductBarcodeAPI: jest.fn(),
+}));
+
+jest.mock('../../services/qzBarcodePrintService', () => ({
+  connectQZ: jest.fn(),
+  disconnectQZ: jest.fn(),
+  getBarcodePrinters: jest.fn(),
+  getBarcodePrintStatus: jest.fn(),
+  getSelectedBarcodePrinter: jest.fn(),
+  isQZConnected: jest.fn(),
+  printBarcodeLabels: jest.fn(),
+  printTsplTestLabel: jest.fn(),
+  selectBarcodePrinter: jest.fn(),
+}));
+
+jest.mock('../../utils/prn4Epl', () => ({
+  PRN4_LAYOUT: {
+    dpi: 203,
+    printWidthDots: 812,
+    labelWidthDots: 203,
+    labelHeightDots: 203,
+    verticalGapDots: 25,
+    columns: [788, 585, 382, 179],
+    qrSizeDots: 87,
+    qrCenterOffsetDots: 34,
+    qrCenterRightMarginDots: 58,
+    textBoxes: {
+      store: { width: 152, height: 14 },
+      product: { width: 160, height: 18 },
+      mrp: { width: 136, height: 14 },
+      price: { width: 160, height: 22 },
+    },
+    y: {
+      storeFirst: 3,
+      storeSecond: 22,
+      product: 40,
+      qr: 58,
+      mrp: 150,
+      price: 173,
+    },
+  },
+  renderPrn4EplRows: jest.fn(),
+}));
+
+describe('BarcodeLabelPrint', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    connectQZ.mockResolvedValue({ connected: true, signed: false });
+    getBarcodePrinters.mockResolvedValue(['TVS LP 46 NEO', 'Office Printer']);
+    getBarcodePrintStatus.mockResolvedValue({
+      connected: true,
+      printerName: 'TVS LP 46 NEO',
+      printerDetected: true,
+      status: 'Barcode printer detected',
+    });
+    getSelectedBarcodePrinter.mockReturnValue('');
+    selectBarcodePrinter.mockImplementation((printerName) => printerName);
+    printBarcodeLabels.mockImplementation(async ({ labels }) => ({
+      labelsQueued: labels,
+      status: 'submitted',
+    }));
+    printTsplTestLabel.mockResolvedValue({
+      status: 'submitted',
+      printerName: 'TVS LP 46 NEO',
+    });
+    renderPrn4EplRows.mockImplementation(async (labels) => {
+      const rows = [];
+      for (let index = 0; index < labels.length; index += 4) {
+        rows.push({
+          commands: 'PRN4 EPL ROW',
+          labels: Math.min(4, labels.length - index),
+        });
+      }
+      return rows;
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  async function connectLocalPrinter() {
+    fireEvent.click(screen.getByRole('button', { name: 'Connect QZ Tray' }));
+    await screen.findByText('Barcode printer detected');
+  }
+
+  test('uses an existing barcode in the QR code without generating or replacing it', async () => {
+    const product = {
+      id: 1,
+      name: 'Sugar 1kg',
+      barcode: '00123456789012',
+      MRP: 65,
+      salesPrice: 60,
+    };
+    const { container } = render(
+      <BarcodeLabelPrint
+        product={product}
+        quantity={2}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.barcode-label:not(.barcode-label--empty)'))
+        .toHaveLength(2);
+    });
+    expect(ensureProductBarcodeAPI).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('.barcode-label:not(.barcode-label--empty)')).toHaveLength(2);
+    expect(container.querySelector('[aria-label="QR code 00123456789012 for Sugar 1kg"]'))
+      .toBeInTheDocument();
+    expect(container.textContent).toContain('SHREE KAMACHI');
+    expect(container.textContent).toContain('AMMAN STORE');
+    expect(screen.getByRole('button', { name: 'Print Calibration Row' })).toBeDisabled();
+  });
+
+  test('organizes the print flow into a summary, setup, quantity, and preview', async () => {
+    const products = Array.from({ length: 4 }, (_, index) => ({
+      id: index + 30,
+      name: `Product ${index + 1}`,
+      barcode: `100000000000${index + 30}`,
+    }));
+    render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    expect(await screen.findByText('QZ Tray disconnected')).toBeInTheDocument();
+    await screen.findByRole('region', { name: 'Product copy quantities' });
+    expect(screen.getByRole('heading', { name: 'Prepare print run' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Print job summary' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'QZ Tray barcode printer' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Product copy quantities' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'EPL product label preview' })).toBeInTheDocument();
+  });
+
+  test('lays labels out in four-column rows without duplicating a partial last row', async () => {
+    const products = Array.from({ length: 5 }, (_, index) => ({
+      id: index + 10,
+      name: `Product ${index + 1}`,
+      barcode: `1000000000000${index}`,
+    }));
+    const { container } = render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.barcode-label-sheet')).toHaveLength(2);
+    });
+
+    const rows = container.querySelectorAll('.barcode-label-sheet');
+    expect(rows[0].querySelectorAll('.barcode-label:not(.barcode-label--empty)')).toHaveLength(4);
+    expect(rows[1].querySelectorAll('.barcode-label:not(.barcode-label--empty)')).toHaveLength(1);
+    expect(rows[1].querySelectorAll('.barcode-label')).toHaveLength(4);
+    expect(
+      Array.from(container.querySelectorAll('.barcode-label__product'))
+        .map((element) => element.textContent),
+    ).toEqual(['Product 4', 'Product 3', 'Product 2', 'Product 1', 'Product 5']);
+    expect(container.querySelector('style').textContent).toContain(
+      'grid-template-columns: repeat(4, 25.4mm)',
+    );
+    expect(container.querySelector('style').textContent).toContain(
+      'width: 101.6mm',
+    );
+  });
+
+  test('prints four distinct calibration products through QZ EPL before enabling bulk printing', async () => {
+    const products = Array.from({ length: 5 }, (_, index) => ({
+      id: index + 20,
+      name: `Calibration ${index + 1}`,
+      barcode: `100000000000${index + 20}`,
+      MRP: 60,
+      salesPrice: 55,
+    }));
+    render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    const calibrationButton = await screen.findByRole('button', {
+      name: 'Print Calibration Row',
+    });
+    const bulkButton = screen.getByRole('button', { name: 'Print All Labels' });
+    expect(calibrationButton).toBeEnabled();
+    expect(bulkButton).toBeDisabled();
+
+    fireEvent.click(calibrationButton);
+    await waitFor(() => {
+      expect(renderPrn4EplRows).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ productId: '20' }),
+          expect.objectContaining({ productId: '21' }),
+          expect.objectContaining({ productId: '22' }),
+          expect.objectContaining({ productId: '23' }),
+        ]),
+        expect.any(Map),
+      );
+      expect(printBarcodeLabels).toHaveBeenCalledWith({
+        eplCommands: 'PRN4 EPL ROW',
+        labels: 4,
+        printerName: 'TVS LP 46 NEO',
+      });
+    });
+
+    const confirmation = await screen.findByRole('checkbox', {
+      name: 'I physically verified the four-column order, label size, row pitch, and QR scans.',
+    });
+    fireEvent.click(confirmation);
+    expect(bulkButton).toBeEnabled();
+    fireEvent.click(bulkButton);
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenLastCalledWith({
+        eplCommands: 'PRN4 EPL ROW',
+        labels: 1,
+        printerName: 'TVS LP 46 NEO',
+      });
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '5 PRN4 labels submitted to QZ Tray for TVS LP 46 NEO. Physical output is not yet verified.',
+    );
+  });
+
+  test('connects to QZ Tray, discovers printers, and selects the configured label printer', async () => {
+    render(
+      <BarcodeLabelPrint
+        product={{ id: 8, name: 'Soap', barcode: '10000000000008' }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    expect(connectQZ).toHaveBeenCalledTimes(1);
+    expect(getBarcodePrinters).toHaveBeenCalledTimes(1);
+    expect(selectBarcodePrinter).toHaveBeenCalledWith('TVS LP 46 NEO');
+    expect(screen.getByText('TVS LP 46 NEO · 203 DPI')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Barcode printer' })).toHaveValue('TVS LP 46 NEO');
+  });
+
+  test('shows the TSPL test preview beside the EPL product-label workflow', async () => {
+    render(
+      <BarcodeLabelPrint
+        product={{ id: 8, name: 'Soap', barcode: '10000000000008' }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    expect(screen.getByRole('region', { name: 'TSPL test label preview' }))
+      .toHaveTextContent('50 × 25 mm');
+    expect(screen.getByRole('region', { name: 'EPL product label preview' }))
+      .toHaveTextContent('Four labels per row');
+    expect(screen.getByRole('button', { name: 'Print TSPL test label' }))
+      .toBeDisabled();
+
+    await connectLocalPrinter();
+    fireEvent.click(screen.getByRole('button', { name: 'Print TSPL test label' }));
+
+    await waitFor(() => expect(printTsplTestLabel).toHaveBeenCalledWith('TVS LP 46 NEO'));
+    expect(await screen.findByText(
+      'TSPL test label submitted to TVS LP 46 NEO. Confirm the output on the printer.',
+    )).toBeInTheDocument();
+  });
+
+  test('does not enable printing before QZ Tray is connected and a printer selected', async () => {
+    render(
+      <BarcodeLabelPrint
+        product={{ id: 8, name: 'Soap', barcode: '10000000000008' }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Print All Labels' })).toBeDisabled();
+    expect(printBarcodeLabels).not.toHaveBeenCalled();
+  });
+
+  test('shows the sales price after applying the product discount', async () => {
+    const { container } = render(
+      <BarcodeLabelPrint
+        product={{
+          id: 8,
+          name: 'Discounted Soap',
+          barcode: '10000000000008',
+          salesPrice: 100,
+          discount: 10,
+        }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.barcode-label__selling-price'))
+        .toHaveTextContent('RS : ₹90.00/-');
+    });
+  });
+
+  test('saves a missing barcode before showing printable labels', async () => {
+    ensureProductBarcodeAPI.mockResolvedValue({
+      id: 2,
+      name: 'Rice 1kg',
+      barcode: '00012345678901',
+      MRP: 75,
+      salesPrice: 70,
+    });
+    const onBarcodeSaved = jest.fn();
+    render(
+      <BarcodeLabelPrint
+        product={{ id: 2, name: 'Rice 1kg', MRP: 75, salesPrice: 70 }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+        onBarcodeSaved={onBarcodeSaved}
+      />,
+    );
+
+    expect(await screen.findByLabelText('QR code 00012345678901 for Rice 1kg'))
+      .toBeInTheDocument();
+    expect(ensureProductBarcodeAPI).toHaveBeenCalledWith('2');
+    expect(onBarcodeSaved).toHaveBeenCalledWith([
+      expect.objectContaining({ barcode: '00012345678901' }),
+    ]);
+    expect(screen.getByRole('button', { name: 'Print Calibration Row' })).toBeDisabled();
+  });
+
+  test('does not allow printing when barcode persistence fails', async () => {
+    ensureProductBarcodeAPI.mockRejectedValue(new Error('Barcode save failed'));
+    render(
+      <BarcodeLabelPrint
+        product={{ id: 3, name: 'Soap' }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Barcode save failed');
+    expect(screen.getByRole('button', { name: 'Print Calibration Row' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Print All Labels' })).toBeDisabled();
+  });
+
+  test('allows copy counts to be set for multiple selected products', async () => {
+    const products = [
+      { id: 4, name: 'Soap', barcode: '10000000000001' },
+      { id: 5, name: 'Rice', barcode: '10000000000002' },
+      { id: 6, name: 'Oil', barcode: '10000000000003' },
+      { id: 7, name: 'Water', barcode: '10000000000004' },
+    ];
+    const { container } = render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    const soapCopies = await screen.findByRole('spinbutton', { name: 'Copies for Soap' });
+    const riceCopies = screen.getByRole('spinbutton', { name: 'Copies for Rice' });
+    const oilCopies = screen.getByRole('spinbutton', { name: 'Copies for Oil' });
+    const waterCopies = screen.getByRole('spinbutton', { name: 'Copies for Water' });
+    fireEvent.change(soapCopies, { target: { value: '2' } });
+    fireEvent.change(riceCopies, { target: { value: '3' } });
+    fireEvent.change(oilCopies, { target: { value: '3' } });
+    fireEvent.change(waterCopies, { target: { value: '4' } });
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.barcode-label')).toHaveLength(12);
+    });
+    const rows = container.querySelectorAll('.barcode-label-sheet');
+    expect(rows).toHaveLength(3);
+    rows.forEach((row) => {
+      expect(row.querySelectorAll('.barcode-label')).toHaveLength(4);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Print Calibration Row' }));
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenCalledWith({
+        eplCommands: 'PRN4 EPL ROW',
+        labels: 4,
+        printerName: 'TVS LP 46 NEO',
+      });
+    });
+    const confirmation = await screen.findByRole('checkbox', {
+      name: 'I physically verified the four-column order, label size, row pitch, and QR scans.',
+    });
+    fireEvent.click(confirmation);
+    fireEvent.click(screen.getByRole('button', { name: 'Print All Labels' }));
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenLastCalledWith({
+        eplCommands: 'PRN4 EPL ROW',
+        labels: 4,
+        printerName: 'TVS LP 46 NEO',
+      });
+    });
+  });
+
+  test('submits each four-column EPL row separately without resending accepted labels', async () => {
+    const products = Array.from({ length: 4 }, (_, index) => ({
+      id: index + 50,
+      name: `Batch product ${index + 1}`,
+      barcode: `100000000000${index + 50}`,
+    }));
+    render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    for (const product of products) {
+      fireEvent.change(
+        screen.getByRole('spinbutton', { name: `Copies for ${product.name}` }),
+        { target: { value: '5' } },
+      );
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Print Calibration Row' }));
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(await screen.findByRole('checkbox', {
+      name: 'I physically verified the four-column order, label size, row pitch, and QR scans.',
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Print All Labels' }));
+
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenCalledTimes(6);
+    });
+    expect(printBarcodeLabels.mock.calls.slice(1).map(([request]) => request)).toEqual(
+      Array.from({ length: 5 }, () => ({
+        eplCommands: 'PRN4 EPL ROW',
+        labels: 4,
+        printerName: 'TVS LP 46 NEO',
+      })),
+    );
+  });
+});

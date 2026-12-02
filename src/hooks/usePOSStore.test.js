@@ -12,9 +12,102 @@ jest.mock('../store/settingsStore-DB', () => ({
   },
 }));
 
-describe('POS batch allocations', () => {
+describe('POS cart and customer state', () => {
   beforeEach(() => {
     usePOSStore.getState().clearCart();
+  });
+
+  test('customer updates accept both objects and functional updaters', () => {
+    const store = usePOSStore.getState();
+    store.setCustomerInfo({ name: 'Existing Name' });
+    store.setCustomerInfo((previous) => ({
+      ...previous,
+      phone: '9876543210',
+    }));
+
+    expect(usePOSStore.getState().customerInfo).toMatchObject({
+      name: 'Existing Name',
+      phone: '9876543210',
+    });
+  });
+
+  test('restores Quick Sale and registered items in the original mixed-cart order', () => {
+    const items = [
+      { productId: '12', productName: 'Rice', price: 100, quantity: 2 },
+      {
+        cartItemType: 'QUICK_SALE',
+        quickSaleItemId: 31,
+        quickSaleAliasId: 7,
+        identityKey: 'barcode:8901',
+        productNameSnapshot: 'Unregistered Soap',
+        barcodeSnapshot: '8901',
+        mrp: 40,
+        sellingPrice: 35,
+        quantity: 3,
+        gstVerificationStatus: 'GST_PENDING',
+      },
+      { productId: '18', productName: 'Tea', price: 50, quantity: 1 },
+      {
+        itemType: 'QUICK_SALE',
+        quickSaleAliasId: 8,
+        productName: 'Unregistered Snack',
+        mrp: 20,
+        price: 18,
+        quantity: 2,
+        gstVerificationStatus: 'GST_VERIFIED',
+        taxPercentage: 5,
+      },
+    ];
+
+    usePOSStore.getState().addMultipleCartItemsDirect(items);
+
+    const cart = usePOSStore.getState().cart;
+    expect(cart.map((item) => item.productName)).toEqual([
+      'Rice',
+      'Unregistered Soap',
+      'Tea',
+      'Unregistered Snack',
+    ]);
+    expect(cart[1]).toMatchObject({
+      cartItemType: 'QUICK_SALE',
+      quickSaleItemId: 31,
+      quickSaleAliasId: 7,
+      identityKey: 'barcode:8901',
+      productId: null,
+      quantity: 3,
+      mrp: 40,
+      price: 35,
+    });
+    expect(cart[3]).toMatchObject({
+      cartItemType: 'QUICK_SALE',
+      quickSaleAliasId: 8,
+      gstVerificationStatus: 'GST_VERIFIED',
+      quickSaleTaxRate: 5,
+    });
+  });
+
+  test('restores saved promotion quantities and offer metadata for bill editing', () => {
+    usePOSStore.getState().addMultipleCartItemsDirect([{
+      productId: '12',
+      productName: 'Soap',
+      price: 100,
+      quantity: 2,
+      paidQuantity: 1,
+      freeQuantity: 1,
+      totalQuantity: 2,
+      offerId: 9,
+      offerName: 'Buy one get one',
+      discountAmount: 0,
+    }]);
+
+    expect(usePOSStore.getState().cart[0]).toMatchObject({
+      quantity: 2,
+      paidQuantity: 1,
+      freeQuantity: 1,
+      totalQuantity: 2,
+      offerId: 9,
+      offerName: 'Buy one get one',
+    });
   });
 
   test('splitting preserves the price group and concrete batch allocations', () => {

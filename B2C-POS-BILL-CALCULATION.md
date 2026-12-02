@@ -123,14 +123,20 @@ calculated sale value:
 ```text
 returnCreditApplied = min(invoice total, available return-credit balance)
 loyaltyRedemption   = redeemed points × configured value per point
-amountDue           = max(0, invoice total - returnCreditApplied - loyaltyRedemption)
+amountBeforePaymentRoundOff = max(0, invoice total - returnCreditApplied - loyaltyRedemption)
+paymentRoundOff     = nearest whole rupee adjustment when paymentRoundOff is enabled
+amountDue           = amountBeforePaymentRoundOff + paymentRoundOff
 ```
 
 The backend validates the return-credit balance and loyalty redemption when
 saving. The saved invoice total remains the discounted invoice value; applied
 return credit and loyalty redemption are recorded separately with the payment
-details. The selected payment method and tender/split-payment amounts are also
-stored as payment details.
+details. Payment round-off is also stored separately in `paymentDetails` and
+does not change the invoice total or the return-credit balance. For example, a
+₹1,000.00 invoice less ₹332.97 credit has a ₹667.03 pre-round-off due; with
+payment round-off enabled, a -₹0.03 adjustment makes the amount due ₹667.00.
+The selected payment method and tender/split-payment amounts are also stored
+as payment details.
 
 ## Reading the saved thermal receipt
 

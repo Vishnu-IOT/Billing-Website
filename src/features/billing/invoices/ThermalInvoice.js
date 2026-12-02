@@ -29,6 +29,7 @@ import {
 } from "../../../utils/quantityUnits";
 import { getCompanyLogo } from "../../../utils/logo";
 import { numberToWords } from "../../../utils/numbers";
+import { formatTime12Hour } from "../../../utils/date";
 
 const ThermalInvoice = ({
   bill,
@@ -283,6 +284,16 @@ const ThermalInvoice = ({
   const pointsRedeemed = Number(bill?.loyaltyPointsRedeemed) || 0;
   const loyaltyRedemptionAmount =
     Number(bill?.loyaltyRedemptionAmount) || 0;
+  const paymentRoundOff = Number(bill?.paymentRoundOff) || 0;
+  const finalPayableAmount = Number.isFinite(Number(bill?.finalPayableAmount))
+    ? Number(bill.finalPayableAmount)
+    : Math.max(
+        0,
+        totals.total -
+          Number(bill?.returnCreditAmount || 0) -
+          loyaltyRedemptionAmount +
+          paymentRoundOff,
+      );
   const openingPoints =
     currentPoints === null
       ? null
@@ -354,13 +365,7 @@ const ThermalInvoice = ({
         ? invoiceLabel || "PURCHASE BILL"
         : "CASH BILL";
   const dateLabel = new Date(invoiceDate).toLocaleDateString("en-GB");
-  const timeLabel = bill?.createdAt
-    ? new Date(bill.createdAt).toLocaleTimeString("en-IN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: true,
-      })
-    : "--";
+  const timeLabel = formatTime12Hour(bill?.createdAt);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // Print Function
@@ -653,7 +658,8 @@ const ThermalInvoice = ({
             <strong>₹{totals.total.toFixed(2)}</strong>
           </div>
           {(Number(bill?.returnCreditAmount) > 0 ||
-            loyaltyRedemptionAmount > 0) && (
+            loyaltyRedemptionAmount > 0 ||
+            paymentRoundOff !== 0) && (
             <>
               {Number(bill?.returnCreditAmount) > 0 && (
                 <div className="receipt-reference__summary-line">
@@ -669,17 +675,18 @@ const ThermalInvoice = ({
                   <span>-₹{loyaltyRedemptionAmount.toFixed(2)}</span>
                 </div>
               )}
+              {paymentRoundOff !== 0 && (
+                <div className="receipt-reference__summary-line">
+                  <span>Payment round-off:</span>
+                  <span>
+                    {paymentRoundOff > 0 ? "+" : "-"}₹
+                    {Math.abs(paymentRoundOff).toFixed(2)}
+                  </span>
+                </div>
+              )}
               <div className="receipt-reference__grand-total">
                 <span>FINAL TOTAL</span>
-                <strong>
-                  ₹
-                  {Math.max(
-                    0,
-                    totals.total -
-                      Number(bill?.returnCreditAmount || 0) -
-                      loyaltyRedemptionAmount,
-                  ).toFixed(2)}
-                </strong>
+                <strong>₹{finalPayableAmount.toFixed(2)}</strong>
               </div>
             </>
           )}

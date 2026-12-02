@@ -89,6 +89,68 @@
   overflow: hidden;
 }
 
+.purchase-bill-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: calc(100% - var(--sp-8));
+  max-width: 440px;
+  margin: var(--sp-3) var(--sp-4) 0;
+  color: var(--text-muted);
+}
+
+.purchase-bill-search > svg {
+  position: absolute;
+  left: var(--sp-3);
+  pointer-events: none;
+}
+
+.purchase-bill-search input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.purchase-bill-search input:focus {
+  border-color: var(--primary);
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.purchase-bill-search__clear {
+  position: absolute;
+  right: var(--sp-2);
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.purchase-bill-search__clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.invoice-items-empty-state {
+  margin: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
 .invoice-table {
   width: 100%;
   font-size: var(--fs-sm);

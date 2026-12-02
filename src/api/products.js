@@ -47,6 +47,40 @@ export async function lookupProductByBarcodeAPI(barcode) {
   }
 }
 
+export async function ensureProductBarcodeAPI(productId) {
+  try {
+    const response = await axios.put(
+      `${BASE_URL}/products/barcode/${encodeURIComponent(productId)}`,
+      {},
+      getAuthHeaders()
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(
+      err.response?.data?.message || 'Failed to generate and save product barcode'
+    );
+  }
+}
+
+export async function generateProductBarcodeAPI() {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/products/barcode/generate`,
+      {},
+      getAuthHeaders()
+    );
+    const barcode = response.data?.data?.barcode ?? response.data?.barcode;
+    if (!String(barcode ?? '').trim()) {
+      throw new Error('The server did not return a generated barcode');
+    }
+    return String(barcode);
+  } catch (err) {
+    throw new Error(
+      err.response?.data?.message || err.message || 'Failed to generate a barcode'
+    );
+  }
+}
+
 export async function deleteProductsAPI(id) {
   try {
     const response = await axios.delete(

@@ -4,14 +4,78 @@ import {
   applyPromotionPreviewPricing,
   getPromotionBatchAllocationKey,
   calcBillTotals,
+  calculatePaymentDue,
   calcPurchaseBillTotals,
   calcItemRow,
   calcQuickSaleItemRow,
   getNonQuickSaleReceiptItems,
   calcPurchaseRowFromFinalAmount,
+  filterPurchaseBillItems,
   mapLineItemsFromBill,
 } from './invoice';
 import { getDiscountedSalesPrice, round2 } from './gstPricing';
+
+describe('filterPurchaseBillItems', () => {
+  const billItems = [
+    { productId: 1, productName: 'Dove Soap', quantity: 2 },
+    { productId: 2, productName: 'Rice 1kg', quantity: 5 },
+  ];
+  const products = [
+    { id: 1, name: 'Dove Soap', barcode: '89000123' },
+    { id: 2, name: 'Rice 1kg', barcode: '00004567' },
+    { id: 3, name: 'Catalog-only Soap', barcode: '89000999' },
+  ];
+
+  test.each([
+    ['complete name', 'Dove Soap', [0]],
+    ['partial name with different case and whitespace', ' SOAP ', [0]],
+    ['complete barcode', '89000123', [0]],
+    ['partial barcode with leading zeros', '00004', [1]],
+  ])('matches a %s', (_description, query, expectedIndexes) => {
+    expect(
+      filterPurchaseBillItems(billItems, products, query).map(({ index }) => index),
+    ).toEqual(expectedIndexes);
+  });
+
+  test('keeps only current bill rows, preserves source indexes, and leaves source unchanged', () => {
+    const before = billItems.map((item) => ({ ...item }));
+
+    expect(filterPurchaseBillItems(billItems, products, '89000999')).toEqual([]);
+    expect(filterPurchaseBillItems(billItems, products, '').map(({ index }) => index))
+      .toEqual([0, 1]);
+    expect(billItems).toEqual(before);
+  });
+});
+
+test('payment round-off applies after return-credit and loyalty deductions', () => {
+  expect(calculatePaymentDue(1000, 332.97)).toEqual({
+    paymentRoundOff: -0.03,
+    payableTotal: 667,
+  });
+  expect(calculatePaymentDue(1000, 332.97, 0, false)).toEqual({
+    paymentRoundOff: 0,
+    payableTotal: 667.03,
+  });
+});
+
+test('saved promotion free units are excluded from the bill total, not just the row display', () => {
+  const item = calcItemRow({
+    productId: '142',
+    productName: 'Gillette',
+    price: 25,
+    priceType: 'WITH_GST',
+    taxRate: 18,
+    quantity: 4,
+    paidQuantity: 3,
+    freeQuantity: 1,
+    totalQuantity: 4,
+  }, { usePaidQuantityForPricing: true });
+
+  expect(item.quantity).toBe(4);
+  expect(item.total).toBe(75);
+  expect(item.afterDiscount + item.taxAmount).toBe(75);
+  expect(calcBillTotals([item], 0, 0, { roundToWholeRupee: false }).grandTotal).toBe(75);
+});
 
 test('receipt fallback excludes Quick Sale rows before their saved rows are appended', () => {
   const cartItems = [
@@ -27,6 +91,46 @@ test('receipt fallback excludes Quick Sale rows before their saved rows are appe
       cartItems,
     ),
   ).toEqual([{ productId: 2, productName: 'Saved regular product' }]);
+});
+
+test('sale payload retains Quick Sale identity and mixed cart order', () => {
+  const payload = buildSaleBillPayload({
+    billForm: { invoiceNo: 'INV-1', date: '2026-11-22' },
+    customerForm: {},
+    partyId: null,
+    validItems: [
+      {
+        productId: '4',
+        productName: 'Registered product',
+        quantity: 1,
+        cartItemType: 'PRODUCT',
+      },
+      {
+        cartItemType: 'QUICK_SALE',
+        quickSaleItemId: 19,
+        quickSaleAliasId: 7,
+        productName: 'Quick Sale product',
+        barcode: '8901',
+        mrp: 40,
+        price: 35,
+        quantity: 2,
+      },
+    ],
+  });
+
+  expect(payload.items[0].cartOrder).toBe(0);
+  expect(payload.quickSaleItems).toEqual([
+    {
+      quickSaleItemId: 19,
+      quickSaleAliasId: 7,
+      cartOrder: 1,
+      name: 'Quick Sale product',
+      barcode: '8901',
+      mrp: 40,
+      sellingPrice: 35,
+      quantity: 2,
+    },
+  ]);
 });
 
 describe('batch and quantity invoice fields', () => {

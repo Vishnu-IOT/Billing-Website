@@ -137,7 +137,7 @@ GST on the discounted taxable amount. Important saved `sales_items` values:
 - `taxPercentage`, `taxAmount`: GST rate and amount
 - `netRate`: line total after discounts, including tax
 - `mrp`, `productBatchId`, `batchNo`, `expiryDate`: price/batch context
-- `quantity`, `paidQuantity`, `freeQuantity`, `totalQuantity`, `quantityUnit`:
+- `quantity`, `paidQuantity`, `freeQuantity`, `totalQuantity`, `quantityUnit`
   sold quantity information
 
 The frontend also rounds a GST-inclusive unit's taxable price to two decimals
@@ -149,9 +149,12 @@ The backend calculates invoice-level `baseRate`, `tax`, and `totalAmount`
 from the calculated lines and global discount. Submitted frontend totals are
 not the source of truth.
 
-POS B2C line amounts and the invoice total retain two-decimal paise precision.
-The POS does not apply whole-rupee rounding, so no round-off is added to the
-amount due or saved invoice total.
+POS B2C line amounts retain two-decimal paise precision. Invoice-level
+rounding is controlled by `roundOffInvoices`. Separately, when
+`paymentRoundOff` is enabled, the POS rounds the final amount due to the nearest
+rupee after applying return-credit and loyalty deductions. This signed
+payment-round-off adjustment is saved in `paymentDetails`; it does not change
+the return-credit balance or the original invoice total.
 
 ## Saving and reading an invoice
 

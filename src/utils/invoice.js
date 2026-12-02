@@ -72,13 +72,20 @@ export function getNextInvoiceNo(bills = [], settings = {}) {
  * Saved sales / purchase lines show the backend-calculated values instead
  * (see mapLineItemsFromBill) and are never re-taxed here.
  */
-export function calcItemRow(item) {
+export function calcItemRow(item, { usePaidQuantityForPricing = false } = {}) {
   const price = toFloat(item.price);
   const enteredQty = toFloat(item.quantity) || 1;
+  const freeQuantity = toFloat(item.freeQuantity);
+  const paidQuantity =
+    item.paidQuantity != null
+      ? toFloat(item.paidQuantity)
+      : Math.max(0, enteredQty - freeQuantity);
+  const pricedQuantity =
+    usePaidQuantityForPricing && freeQuantity > 0 ? paidQuantity : enteredQty;
   const qty =
     item.unitType === 'WEIGHT' && item.quantityUnit === 'GRAM'
-      ? normalizeWeightQuantity(enteredQty, item.quantityUnit)
-      : enteredQty;
+      ? normalizeWeightQuantity(pricedQuantity, item.quantityUnit)
+      : pricedQuantity;
   const discountPercent = Math.min(
     Math.max(toFloat(item.discountPercent), 0),
     100,
@@ -95,7 +102,7 @@ export function calcItemRow(item) {
     ? round2(round2(price * qty) - afterDiscount)
     : round2((afterDiscount * taxRate) / 100);
   const total = round2(afterDiscount + taxAmount);
-  const netRate = round2(total / qty);
+  const netRate = qty > 0 ? round2(total / qty) : 0;
   // Base (GST-exclusive) rate per unit and for the whole line, BEFORE discount:
   // e.g. base rate 10 x qty 10 = base amount 100
   const unitBaseRate = unitBase;
@@ -329,6 +336,29 @@ export function calcBillTotals(
     afterGlobalDiscount,
     grandTotal,
     roundOff,
+  };
+}
+
+export function calculatePaymentDue(
+  totalAmount,
+  returnCreditAmount = 0,
+  loyaltyRedemptionAmount = 0,
+  roundOffEnabled = true,
+) {
+  const toCents = (amount) =>
+    Math.round((Number(amount || 0) + Number.EPSILON) * 100);
+  const dueCents = Math.max(
+    0,
+    toCents(totalAmount) -
+      toCents(returnCreditAmount) -
+      toCents(loyaltyRedemptionAmount),
+  );
+  const paymentRoundOffCents = roundOffEnabled
+    ? Math.round(dueCents / 100) * 100 - dueCents
+    : 0;
+  return {
+    paymentRoundOff: round2(paymentRoundOffCents / 100),
+    payableTotal: round2((dueCents + paymentRoundOffCents) / 100),
   };
 }
 
@@ -852,6 +882,30 @@ export function mapLineItemsFromBill(
   });
 }
 
+export function filterPurchaseBillItems(items, products = [], query = '') {
+  const search = String(query || '').trim().toLowerCase();
+  const rows = (Array.isArray(items) ? items : []).map((item, index) => ({
+    item,
+    index,
+  }));
+  if (!search) return rows;
+
+  return rows.filter(({ item }) => {
+    const product = findProduct(products, item.productId);
+    const name = String(
+      item.productName || item.name || product?.name || '',
+    ).toLowerCase();
+    const barcodeValue = [
+      item.barcode,
+      item.Product?.barcode,
+      item.product?.barcode,
+      product?.barcode,
+    ].find((value) => value !== undefined && value !== null && String(value).trim());
+    const barcode = String(barcodeValue ?? '').trim().toLowerCase();
+    return name.includes(search) || barcode.includes(search);
+  });
+}
+
 /**
  * Request items for GST-aware sales / purchase bills.
  * Purchase lines send their entered rate and discounts; sales lines use saved
@@ -889,6 +943,7 @@ function buildBillItems(validItems, products, side) {
     return {
       productId: Number(item.productId),
       productName: item.productName,
+      cartOrder: item.cartOrder,
       hsnCode: item.hsnCode,
       sku: item.sku,
       batchNumber: item.batchNumber,
@@ -947,8 +1002,12 @@ export function buildSaleBillPayload({
     billForm.globalDiscountPercent,
   );
   const quickSaleItems = validItems
-    .filter((item) => item.cartItemType === 'QUICK_SALE')
-    .map((item) => ({
+    .map((item, cartOrder) => ({ item, cartOrder }))
+    .filter(({ item }) => item.cartItemType === 'QUICK_SALE')
+    .map(({ item, cartOrder }) => ({
+      quickSaleItemId: item.quickSaleItemId || undefined,
+      quickSaleAliasId: item.quickSaleAliasId || undefined,
+      cartOrder,
       name: item.productName,
       barcode: item.barcode || '',
       mrp: Number(item.mrp),
@@ -970,13 +1029,16 @@ export function buildSaleBillPayload({
     paymentStatus: 'Unpaid',
     saleDate: billForm.date,
     items: buildBillItems(
-      validItems.filter(
-        (item) => item.itemRole !== 'GIFT' && item.cartItemType !== 'QUICK_SALE',
-      ),
+      validItems
+        .map((item, cartOrder) => ({ ...item, cartOrder }))
+        .filter(
+          (item) =>
+            item.itemRole !== 'GIFT' && item.cartItemType !== 'QUICK_SALE',
+        ),
       products,
       'sales',
     ),
-    ...(quickSaleItems.length > 0 && { quickSaleItems }),
+    quickSaleItems,
   };
 }
 

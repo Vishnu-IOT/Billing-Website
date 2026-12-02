@@ -46,6 +46,11 @@ const ownerSidebar = [
     icon: <FiFileText />,
     label: "Sales",
   },
+  {
+    key: "documents?type=SALES_RETURN",
+    icon: <FiFileText />,
+    label: "B2C Sales Return",
+  },
   { key: "purchases", icon: <FiShoppingCart />, label: "Purchase" },
   { key: "purchase-returns", icon: <FiFileText />, label: "Purchase Returns" },
   {
@@ -58,7 +63,6 @@ const ownerSidebar = [
       { key: "documents?type=QUOTATION", label: "Quotation" },
       { key: "documents?type=PROFORMA", label: "Proforma Invoice" },
       { key: "documents?type=DELIVERY_CHALLAN", label: "Delivery Challan" },
-      { key: "documents?type=SALES_RETURN", label: "B2C Sales Return" },
       { key: "documents?type=CREDIT_NOTE", label: "Credit Note/Sales Rtn" },
       { key: "documents?type=DEBIT_NOTE", label: "Debit Note/Purchase Rtn" },
     ],

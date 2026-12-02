@@ -1,5 +1,6 @@
 /* ===== DOCUMENT FORM — Shared parameterized bill/document form ===== */
 import React, { useEffect, useState, useMemo } from "react";
+import { FiSearch, FiX } from "react-icons/fi";
 import useAppStore from "../../store/appStore";
 import useDocumentStore from "../../store/documentStore";
 import useSalesStore from "../../store/salesStore";
@@ -23,6 +24,7 @@ import {
   buildPurchaseBillPayload,
   createEmptyItem,
   addScannedPurchaseProduct,
+  filterPurchaseBillItems,
   mapLineItemsFromBill,
 } from "../../utils/invoice";
 import {
@@ -132,6 +134,7 @@ export default function DocumentForm({
   });
   const [loaded, setLoaded] = useState(false);
   const [missingProductBarcode, setMissingProductBarcode] = useState("");
+  const [purchaseBillSearch, setPurchaseBillSearch] = useState("");
   const [companyFinancials, setCompanyFinancials] = useState({});
   const [users, setUsers] = useState([]);
   const [close, setClose] = useState(false);
@@ -392,7 +395,8 @@ export default function DocumentForm({
 
   useEffect(() => {
     setLoaded(false);
-  }, [recordId, editMode]);
+    setPurchaseBillSearch("");
+  }, [documentType, recordId, editMode]);
 
   const purchaseItemsForCalculation =
     documentType === "PURCHASE_BILL" &&
@@ -408,6 +412,15 @@ export default function DocumentForm({
             : calcItemRow(noTaxItem);
         })
       : billForm.items;
+  const isPurchaseBillEdit =
+    documentType === "PURCHASE_BILL" && Boolean(editMode);
+  const visiblePurchaseRows = isPurchaseBillEdit
+    ? filterPurchaseBillItems(
+        purchaseItemsForCalculation,
+        products,
+        purchaseBillSearch,
+      )
+    : purchaseItemsForCalculation.map((item, index) => ({ item, index }));
   const validItems = purchaseItemsForCalculation.filter((i) => i.productName?.trim());
   const totals = documentType === "PURCHASE_BILL"
     ? calcPurchaseBillTotals(
@@ -1270,15 +1283,48 @@ export default function DocumentForm({
           </div>
 
           <InvoiceItemsTable
-            items={purchaseItemsForCalculation}
+            items={visiblePurchaseRows.map(({ item }) => item)}
+            rowKeys={visiblePurchaseRows.map(({ index }) => index)}
+            toolbarContent={
+              isPurchaseBillEdit ? (
+                <div className="purchase-bill-search">
+                  <FiSearch aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={purchaseBillSearch}
+                    onChange={(event) => setPurchaseBillSearch(event.target.value)}
+                    placeholder="Search product by name or barcode..."
+                    aria-label="Search products in this purchase bill"
+                  />
+                  {purchaseBillSearch && (
+                    <button
+                      type="button"
+                      className="purchase-bill-search__clear"
+                      onClick={() => setPurchaseBillSearch("")}
+                      aria-label="Clear product search"
+                      title="Clear search"
+                    >
+                      <FiX aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ) : null
+            }
+            emptyMessage={
+              isPurchaseBillEdit && purchaseBillSearch.trim()
+                ? "No products found in this purchase bill."
+                : null
+            }
             products={products}
             categories={categories}
             brands={brands}
-            onUpdateItem={handleItemUpdate}
+            onUpdateItem={(idx, field, value) =>
+              handleItemUpdate(visiblePurchaseRows[idx].index, field, value)
+            }
             onRemoveItem={(idx) =>
               setBillForm((prev) => ({
                 ...prev,
-                items: removeItem(prev.items, idx),
+                items: removeItem(prev.items, visiblePurchaseRows[idx].index),
               }))
             }
             onAddItem={() =>

@@ -136,6 +136,35 @@ describe('POSPaymentModal', () => {
     expect(screen.getAllByText('₹436.00')).toHaveLength(2);
   });
 
+  test('shows payment round-off after return-credit deductions', () => {
+    render(
+      <POSPaymentModal
+        open
+        totals={{
+          grandTotal: 667,
+          preCreditGrandTotal: 1000,
+          subtotal: 1000,
+          totalTax: 0,
+          roundOff: 0,
+          returnCreditAmount: 332.97,
+          paymentRoundOff: -0.03,
+        }}
+        paymentMethod="Cash"
+        onPaymentMethodChange={jest.fn()}
+        customerInfo={{ name: 'Customer', phone: '' }}
+        invoiceNo="INV/26-27/0006"
+        onConfirm={jest.fn()}
+        onClose={jest.fn()}
+        saving={false}
+      />,
+    );
+
+    expect(screen.getByText('PAYMENT ROUND-OFF AFTER DEDUCTIONS')).toBeTruthy();
+    expect(screen.getByText('-₹0.03')).toBeTruthy();
+    expect(screen.getAllByText('₹667.00').length).toBeGreaterThan(0);
+    expect(screen.getByText('-₹332.97')).toBeTruthy();
+  });
+
   test('requires explicit opt-in before showing points to redeem', () => {
     const onRedeemLoyaltyOptInChange = jest.fn();
     const onLoyaltyPointsToRedeemChange = jest.fn();

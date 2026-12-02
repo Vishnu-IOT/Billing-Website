@@ -1,0 +1,21 @@
+{
+  "host": "127.0.0.1",
+  "port": 17321,
+  "printerQueue": "SNBC TVSE LP 46 NEO BPLE #2",
+  "dpi": 203,
+  "labelWidthMm": 101.5,
+  "rowPitchMm": 28.5,
+  "columns": 4,
+  "offsetsMm": {
+    "x": 0,
+    "y": 0
+  },
+  "scaling": "none",
+  "fitToPage": false,
+  "allowedOrigins": [
+    "https://billflow-63ff9.web.app",
+    "https://billflow-63ff9.firebaseapp.com",
+    "http://localhost:3000"
+  ],
+  "pairingSecret": ""
+}

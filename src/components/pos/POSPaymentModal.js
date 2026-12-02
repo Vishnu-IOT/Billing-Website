@@ -114,6 +114,7 @@ export default function POSPaymentModal({
   const itemDiscount = Number(totals.itemDiscount) || 0;
   const globalDiscount = Number(totals.globalDiscountAmount) || 0;
   const roundOff = Number(totals.roundOff) || 0;
+  const paymentRoundOff = Number(totals.paymentRoundOff) || 0;
   const returnCredit = Number(totals.returnCreditAmount) || 0;
   const loyaltyRedemption = Number(totals.loyaltyRedemptionAmount) || 0;
 
@@ -401,6 +402,15 @@ export default function POSPaymentModal({
             )}
             {roundOff !== 0 && (
               <div className="bf-ledger__row"><span>ROUND OFF ADJUSTMENT</span><strong>{roundOff > 0 ? "+" : "-"}{rupees(Math.abs(roundOff))}</strong></div>
+            )}
+            {paymentRoundOff !== 0 && (
+              <div className="bf-ledger__row">
+                <span>PAYMENT ROUND-OFF AFTER DEDUCTIONS</span>
+                <strong>
+                  {paymentRoundOff > 0 ? "+" : "-"}
+                  {rupees(Math.abs(paymentRoundOff))}
+                </strong>
+              </div>
             )}
           </section>
 

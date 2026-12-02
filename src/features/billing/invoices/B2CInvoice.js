@@ -7,7 +7,7 @@
 import React from "react";
 import { useShallow } from "zustand/react/shallow";
 import { formatCurrency } from "../../../utils/currency";
-import { formatDate } from "../../../utils/date";
+import { formatDate, formatTime12Hour } from "../../../utils/date";
 import { numberToWords } from "../../../utils/numbers";
 import useSettingsStore from "../../../store/settingsStore-DB";
 import {
@@ -105,6 +105,8 @@ export default function B2CInvoice({
             <span>{bill.invoiceNumber}</span>
             <span style={{ fontWeight: 600 }}>Date:</span>
             <span>{formatDate(bill.saleDate || bill.purchaseDate)}</span>
+            <span style={{ fontWeight: 600 }}>Time:</span>
+            <span>{formatTime12Hour(bill.createdAt)}</span>
           </div>
         </div>
       </div>

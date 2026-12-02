@@ -1,5 +1,5 @@
 /* ===== POS SCREEN — Main B2C POS Layout ===== */
-import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   FiPauseCircle,
   FiXCircle,
@@ -29,6 +29,7 @@ import {
   getNextInvoiceNo,
   buildSaleBillPayload,
   calcBillTotals,
+  calculatePaymentDue,
   calcItemRow,
   calcQuickSaleItemRow,
   getNonQuickSaleReceiptItems,
@@ -41,6 +42,7 @@ import {
 } from "../../utils/gstPricing";
 import {
   fetchSaleBillByIdAPI,
+  searchCustomersByPhonePrefixAPI,
   fetchSalesReturnCreditAPI,
 } from "../../api";
 import { resolveQuickSaleAPI } from "../../api/quickSales";
@@ -58,6 +60,11 @@ import POSStartShiftModal from "../../components/pos/POSStartShiftModal";
 import POSCloseShiftModal from "../../components/pos/POSCloseShiftModal";
 import { money, rupees, Kbd } from "../../components/pos/posTerminal";
 import { loyaltyTier } from "../../utils/loyaltyTier";
+import {
+  reconcileCartDisplayOrder,
+  recordAddedCartLines,
+  sortCartItemsForDisplay,
+} from "../../utils/posCartDisplay";
 import {
   fetchCurrentShiftAPI,
   fetchAssignedPosCountersAPI,
@@ -87,6 +94,20 @@ import {
   getQuantityInProductBaseUnit,
   getProductStockLabel,
 } from "../../utils/posStock";
+
+function normalizeCustomerPhone(value) {
+  return String(value || "").replace(/\D/g, "").slice(0, 10);
+}
+
+function uniqueCustomersByPhone(customers) {
+  const seen = new Set();
+  return (Array.isArray(customers) ? customers : []).filter((customer) => {
+    const phone = normalizeCustomerPhone(customer.phone);
+    if (!phone || seen.has(phone)) return false;
+    seen.add(phone);
+    return true;
+  });
+}
 
 /* ── Quantity and discount inputs for POS cart rows ── */
 function POSQtyInput({
@@ -211,6 +232,9 @@ export default function POSScreen({
   const shiftCompanyId = billingUser?.companyId || companyId;
   const settings = useSettingsStore();
   const saleBills = useSalesStore((s) => s.saleBills);
+  const editingBill = editMode
+    ? saleBills.find((bill) => String(bill.id) === String(billId))
+    : null;
   const addBill = useSalesStore((s) => s.addBill);
   const updateBill = useSalesStore((s) => s.updateBill);
   const toast = useToast();
@@ -220,6 +244,7 @@ export default function POSScreen({
   const cart = usePOSStore((s) => s.cart);
   const customerInfo = usePOSStore((s) => s.customerInfo);
   const customers = useAppStore((s) => s.customers);
+  const upsertCustomer = useAppStore((s) => s.upsertCustomer);
   const paymentMethod = usePOSStore((s) => s.paymentMethod);
   const globalDiscount = usePOSStore((s) => s.globalDiscount);
   const invoiceNo = usePOSStore((s) => s.invoiceNo);
@@ -318,11 +343,153 @@ export default function POSScreen({
   const [loadingReturnCredit, setLoadingReturnCredit] = useState(false);
   const [quickSaleDraft, setQuickSaleDraft] = useState(null);
   const [quickSaleResolving, setQuickSaleResolving] = useState(false);
+  const customerLookupRequestRef = useRef(0);
+  const [customerLookupLoading, setCustomerLookupLoading] = useState(false);
+  const [customerLookupError, setCustomerLookupError] = useState("");
+  const [customerSuggestions, setCustomerSuggestions] = useState([]);
+  const [customerSuggestionsOpen, setCustomerSuggestionsOpen] = useState(false);
+  const [customerSearchActive, setCustomerSearchActive] = useState(false);
+  const [customerHighlightedIndex, setCustomerHighlightedIndex] = useState(-1);
+  const customerSearchRef = useRef(null);
+
+  const scheduleCartRowScroll = useCallback((matchesCartItem) => {
+    const updatedCart = usePOSStore.getState().cart;
+    for (let index = updatedCart.length - 1; index >= 0; index -= 1) {
+      if (matchesCartItem(updatedCart[index])) {
+        pendingCartScrollIdRef.current = String(
+          updatedCart[index].cartLineId || updatedCart[index].productId,
+        );
+        return;
+      }
+    }
+  }, []);
+
+  const recordNewCartLines = useCallback((previousCart, nextCart) => {
+    const nextOrder = recordAddedCartLines(
+      cartDisplayOrderRef.current,
+      previousCart,
+      nextCart,
+    );
+    cartDisplayOrderRef.current = nextOrder;
+    setCartDisplayOrder(nextOrder);
+  }, []);
+
+  useLayoutEffect(() => {
+    const cartLineId = pendingCartScrollIdRef.current;
+    if (!cartLineId) return;
+
+    pendingCartScrollIdRef.current = null;
+    const container = cartTableRef.current;
+    const row = cartRowRefs.current.get(cartLineId);
+    if (!container || !row) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const rowTop = rowRect.top - containerRect.top + container.scrollTop;
+    const rowBottom = rowTop + rowRect.height;
+    const visibleTop = container.scrollTop;
+    const visibleBottom = visibleTop + container.clientHeight;
+    const nextScrollTop = rowTop < visibleTop
+      ? rowTop
+      : rowBottom > visibleBottom
+        ? rowBottom - container.clientHeight
+        : visibleTop;
+
+    if (nextScrollTop !== visibleTop) {
+      container.scrollTo({
+        top: Math.max(0, nextScrollTop),
+        behavior: "smooth",
+      });
+    }
+  }, [cart]);
 
   useEffect(() => {
     setRedeemLoyaltyOptIn(false);
     setLoyaltyPointsToRedeem(0);
   }, [customerInfo.phone]);
+
+  useEffect(() => {
+    const prefix = normalizeCustomerPhone(customerInfo.phone);
+    customerLookupRequestRef.current += 1;
+    const requestId = customerLookupRequestRef.current;
+
+    if (!customerSearchActive || !prefix) {
+      setCustomerLookupLoading(false);
+      setCustomerLookupError("");
+      setCustomerSuggestions([]);
+      setCustomerSuggestionsOpen(false);
+      setCustomerHighlightedIndex(-1);
+      return undefined;
+    }
+    const localMatches = uniqueCustomersByPhone(
+      customers.filter((customer) => {
+        const sameCompany =
+          customer.companyId == null ||
+          String(customer.companyId) === String(shiftCompanyId || "");
+        return sameCompany && normalizeCustomerPhone(customer.phone).startsWith(prefix);
+      }),
+    );
+    setCustomerSuggestions(localMatches);
+    setCustomerSuggestionsOpen(true);
+    setCustomerHighlightedIndex(-1);
+    setCustomerLookupError("");
+    setCustomerLookupLoading(true);
+
+    let active = true;
+    const timeoutId = window.setTimeout(() => {
+      searchCustomersByPhonePrefixAPI(prefix)
+        .then((results) => {
+          if (!active || customerLookupRequestRef.current !== requestId) return;
+          const companyResults = (Array.isArray(results) ? results : []).filter(
+            (customer) =>
+              customer.companyId == null ||
+              String(customer.companyId) === String(shiftCompanyId || ""),
+          );
+          setCustomerSuggestions(uniqueCustomersByPhone(companyResults));
+          setCustomerSuggestionsOpen(true);
+        })
+        .catch((error) => {
+          if (!active || customerLookupRequestRef.current !== requestId) return;
+          setCustomerLookupError(error.message || "Customer search failed.");
+        })
+        .finally(() => {
+          if (active && customerLookupRequestRef.current === requestId) {
+            setCustomerLookupLoading(false);
+          }
+        });
+    }, 220);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+      setCustomerLookupLoading(false);
+    };
+  }, [
+    customerInfo.phone,
+    customerSearchActive,
+    customers,
+    shiftCompanyId,
+  ]);
+
+  useEffect(() => {
+    const nextOrder = reconcileCartDisplayOrder(
+      cartDisplayOrderRef.current,
+      cart,
+    );
+    cartDisplayOrderRef.current = nextOrder;
+    setCartDisplayOrder(nextOrder);
+  }, [cart]);
+
+  useEffect(() => {
+    function handleCustomerSearchOutside(event) {
+      if (!customerSearchRef.current?.contains(event.target)) {
+        setCustomerSuggestionsOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleCustomerSearchOutside);
+    return () =>
+      document.removeEventListener("mousedown", handleCustomerSearchOutside);
+  }, []);
 
   useEffect(() => {
     if (!shiftModalOpen || !billingUser?.id) return undefined;
@@ -371,22 +538,25 @@ export default function POSScreen({
         };
         const product = findProduct(products, item.productId);
         const priceGroup = item.priceGroup;
-        return calcItemRow({
-          ...regularItem,
-          price: item.priceGroupKey
-            ? Number(item.price ?? item.salePrice ?? priceGroup?.salePrice ?? 0)
-            : 0,
-          priceType: normalizePriceType(
-            priceGroup?.priceType || item.priceType || "WITHOUT_GST",
-          ),
-          mrp: Number(priceGroup?.mrp ?? item.mrp) || 0,
-          discountPercent: Number(item.discountPercent) || 0,
-          taxRate: Number(priceGroup?.taxRate ?? item.taxRate) || 0,
-          unitType:
-            item.unitType || (product && isWeightProduct(product) ? "WEIGHT" : "PIECE"),
-        });
+        return calcItemRow(
+          {
+            ...regularItem,
+            price: item.priceGroupKey
+              ? Number(item.price ?? item.salePrice ?? priceGroup?.salePrice ?? 0)
+              : 0,
+            priceType: normalizePriceType(
+              priceGroup?.priceType || item.priceType || "WITHOUT_GST",
+            ),
+            mrp: Number(priceGroup?.mrp ?? item.mrp) || 0,
+            discountPercent: Number(item.discountPercent) || 0,
+            taxRate: Number(priceGroup?.taxRate ?? item.taxRate) || 0,
+            unitType:
+              item.unitType || (product && isWeightProduct(product) ? "WEIGHT" : "PIECE"),
+          },
+          { usePaidQuantityForPricing: editMode },
+        );
       }),
-    [cart, products],
+    [cart, editMode, products],
   );
 
   const promotionPreviewGroups = useMemo(() => {
@@ -523,8 +693,12 @@ export default function POSScreen({
   const formDropdownRef = useRef(null);
   const searchInputRef = useRef(null);
   const cartTableRef = useRef(null);
+  const cartRowRefs = useRef(new Map());
+  const pendingCartScrollIdRef = useRef(null);
   const customerPhoneInputRef = useRef(null);
   const customerNameInputRef = useRef(null);
+  const cartDisplayOrderRef = useRef(null);
+  const [cartDisplayOrder, setCartDisplayOrder] = useState([]);
 
   const [companyFinancials, setCompanyFinancials] = useState({});
 
@@ -611,14 +785,83 @@ export default function POSScreen({
       );
 
       // Items
-      const items =
+      const regularItems =
         existingBill.SalesItems ||
         existingBill.saleItems ||
         existingBill.items ||
         [];
+      const quickSaleItems =
+        existingBill.QuickSaleItems || existingBill.quickSaleItems || [];
+      const orderedItems = [
+        ...(Array.isArray(regularItems) ? regularItems : [])
+          .filter(
+            (item) =>
+              item.cartItemType !== "QUICK_SALE" &&
+              item.itemType !== "QUICK_SALE",
+          )
+          .map((item) => ({ item, itemType: "PRODUCT" })),
+        ...(Array.isArray(quickSaleItems) ? quickSaleItems : []).map((item) => ({
+          item,
+          itemType: "QUICK_SALE",
+        })),
+      ].sort((a, b) => {
+        const getOrder = ({ item }) => item.cartOrder ?? item.cart_order;
+        const orderA = getOrder(a);
+        const orderB = getOrder(b);
+        if (orderA != null && orderB != null && Number(orderA) !== Number(orderB)) {
+          return Number(orderA) - Number(orderB);
+        }
+        const timeA = new Date(a.item.createdAt || 0).getTime();
+        const timeB = new Date(b.item.createdAt || 0).getTime();
+        if (timeA && timeB && timeA !== timeB) return timeA - timeB;
+        return a.itemType === b.itemType
+          ? Number(a.item.id || 0) - Number(b.item.id || 0)
+          : a.itemType === "PRODUCT"
+            ? -1
+            : 1;
+      });
 
-      if (Array.isArray(items) && items.length > 0) {
-        const mappedItems = items.map((item) => {
+      if (orderedItems.length > 0) {
+        const mappedItems = orderedItems.map(({ item, itemType }) => {
+          if (itemType === "QUICK_SALE") {
+            const alias = item.QuickSaleAlias || item.quickSaleAlias || item.alias;
+            return {
+              cartItemType: "QUICK_SALE",
+              quickSaleItemId: item.id || item.quickSaleItemId,
+              quickSaleAliasId:
+                item.quickSaleAliasId || item.quick_sale_alias_id || alias?.id,
+              identityKey:
+                item.identityKey || item.identity_key || alias?.identityKey,
+              productName:
+                item.productNameSnapshot ||
+                item.productName ||
+                item.name ||
+                alias?.name ||
+                "",
+              barcode:
+                item.barcodeSnapshot || item.barcode || alias?.barcode || "",
+              mrp: Number(item.mrp ?? item.mrpSnapshot ?? 0),
+              price: Number(item.sellingPrice ?? item.price ?? 0),
+              quantity: Number(item.quantity || 1),
+              quickSalePriceType:
+                item.priceTypeSnapshot || alias?.verifiedPriceType || null,
+              quickSaleTaxRate:
+                item.taxPercentage ?? alias?.verifiedTaxRate ?? null,
+              gstVerificationStatus:
+                item.gstVerificationStatus ||
+                alias?.gstVerificationStatus ||
+                "GST_PENDING",
+              hsnCode:
+                item.hsnCodeSnapshot || item.hsnCode || alias?.hsnCode || "",
+              taxableAmount: item.taxableAmount,
+              taxAmount: item.taxAmount,
+              lineAmount: item.lineAmount,
+              netAmount: item.netAmount,
+              discountAmount: item.discountAmount,
+              cartOrder: item.cartOrder ?? item.cart_order,
+            };
+          }
+
           const productId = item.productId || item.product_id || item.id || "";
           const product = findProduct(products, productId);
           const batch = item.ProductBatch;
@@ -643,11 +886,25 @@ export default function POSScreen({
             price: Number(priceGroup?.salePrice ?? item.price ?? 0),
             priceType,
             quantity: Number(item.quantity || 1),
+            paidQuantity:
+              item.paidQuantity != null
+                ? Number(item.paidQuantity)
+                : Number(item.quantity || 1),
+            freeQuantity: Number(item.freeQuantity || 0),
+            totalQuantity:
+              item.totalQuantity != null
+                ? Number(item.totalQuantity)
+                : Number(item.quantity || 1),
             quantityUnit: item.quantityUnit || "",
             taxRate: Number(priceGroup?.taxRate ?? item.taxPercentage ?? 0),
             discountPercent: Number(
               item.discountPercent ?? item.discountPercentage ?? 0,
             ),
+            discountAmount: Number(item.discountAmount || 0),
+            offerId: item.offerId,
+            offerName: item.offerName || item.promotionName || "",
+            promotionName: item.promotionName || item.offerName || "",
+            itemRole: item.itemRole || "",
             unit: item.unit || "pcs",
             unitType: product && isWeightProduct(product) ? "WEIGHT" : "PIECE",
             baseUnit: product?.baseUnit || "",
@@ -675,6 +932,7 @@ export default function POSScreen({
             expiryDate: item.expiryDate || item.expiry_date || "",
             serialNumber: item.serialNumber || item.serial_number || "",
             notes: item.notes || "",
+            cartOrder: item.cartOrder ?? item.cart_order,
           };
         });
 
@@ -763,6 +1021,7 @@ export default function POSScreen({
   }, []);
 
   const displayCart = applyPromotionPreviewPricing(pricedCart, promotionPreviews);
+  const visibleCart = sortCartItemsForDisplay(displayCart, cartDisplayOrder);
   const totals = calcBillTotals(displayCart, globalDiscount, 0, {
     roundToWholeRupee: settings.roundOffInvoices !== false,
   });
@@ -806,10 +1065,12 @@ export default function POSScreen({
     ).toFixed(2),
   );
 
-  const returnCreditApplied = Math.min(
-    Number(returnCredit?.remainingAmount) || 0,
-    actualTotal,
-  );
+  const returnCreditApplied = editMode
+    ? Math.max(0, Number(editingBill?.returnCreditAmount) || 0)
+    : Math.min(
+        Number(returnCredit?.remainingAmount) || 0,
+        actualTotal,
+      );
   const redemptionRateCents = Math.round(
     (Number(settings.loyaltyRedemptionAmountPerPoint) || 0) * 100,
   );
@@ -841,14 +1102,16 @@ export default function POSScreen({
     maximumRedeemablePoints,
     Math.max(0, Number(loyaltyPointsToRedeem) || 0),
   );
-  const loyaltyRedemptionAmount = Number(
-    ((boundedLoyaltyPointsToRedeem * redemptionRateCents) / 100).toFixed(2),
-  );
-  const payableTotal = Math.max(
-    0,
-    Number(
-      (actualTotal - returnCreditApplied - loyaltyRedemptionAmount).toFixed(2),
-    ),
+  const loyaltyRedemptionAmount = editMode
+    ? Math.max(0, Number(editingBill?.loyaltyRedemptionAmount) || 0)
+    : Number(
+        ((boundedLoyaltyPointsToRedeem * redemptionRateCents) / 100).toFixed(2),
+      );
+  const { payableTotal, paymentRoundOff } = calculatePaymentDue(
+    actualTotal,
+    returnCreditApplied,
+    loyaltyRedemptionAmount,
+    settings.paymentRoundOff !== false,
   );
 
   const roundOff = Number(totals.roundOff?.toFixed(2));
@@ -969,7 +1232,14 @@ export default function POSScreen({
               : 0;
           const allocations = allocatePriceGroupQuantity(group, quantity);
           if (allocations) {
+            const previousCart = usePOSStore.getState().cart;
             addPriceCheckedCartItem(product, group, quantity, allocations);
+            recordNewCartLines(previousCart, usePOSStore.getState().cart);
+            scheduleCartRowScroll(
+              (item) =>
+                String(item.productId) === String(productId) &&
+                String(item.priceGroupKey || "") === String(group.key),
+            );
             toast.success(`Added ${product.name}`);
             return true;
           }
@@ -999,6 +1269,8 @@ export default function POSScreen({
       addPriceCheckedCartItem,
       cart,
       clearProductSearch,
+      recordNewCartLines,
+      scheduleCartRowScroll,
       toast,
     ],
   );
@@ -1006,13 +1278,26 @@ export default function POSScreen({
   const confirmPriceCheck = useCallback(
     ({ group, quantity, batchAllocations }) => {
       if (!priceCheck.product) return;
+      const previousCart = usePOSStore.getState().cart;
       addPriceCheckedCartItem(priceCheck.product, group, quantity, batchAllocations);
+      recordNewCartLines(previousCart, usePOSStore.getState().cart);
+      scheduleCartRowScroll(
+        (item) =>
+          String(item.productId) === String(priceCheck.product.id || priceCheck.product._id) &&
+          String(item.priceGroupKey || "") === String(group.key),
+      );
       toast.success(`Added ${priceCheck.product.name}`);
       priceCheckOpenRef.current = false;
       setPriceCheck({ open: false, product: null, groups: [], loading: false, error: "" });
       if (searchInputRef.current) searchInputRef.current.focus();
     },
-    [addPriceCheckedCartItem, priceCheck.product, toast],
+    [
+      addPriceCheckedCartItem,
+      priceCheck.product,
+      recordNewCartLines,
+      scheduleCartRowScroll,
+      toast,
+    ],
   );
 
   const cancelPriceCheck = useCallback(() => {
@@ -1101,6 +1386,7 @@ export default function POSScreen({
             .trim()
             .replace(/\s+/g, " ")
             .toLocaleLowerCase("en-IN")}`;
+      const previousCart = usePOSStore.getState().cart;
       addQuickSaleCartItem({
         identityKey,
         productName: item.name,
@@ -1114,6 +1400,14 @@ export default function POSScreen({
         quickSalePriceType: alias?.verifiedPriceType ?? null,
         quickSaleAliasId: alias?.id || null,
       });
+      recordNewCartLines(previousCart, usePOSStore.getState().cart);
+      scheduleCartRowScroll(
+        (cartItem) =>
+          cartItem.cartItemType === "QUICK_SALE" &&
+          cartItem.identityKey === identityKey &&
+          Number(cartItem.price) === Number(item.sellingPrice) &&
+          Number(cartItem.mrp) === Number(item.mrp),
+      );
       setQuickSaleDraft(null);
       toast.success(`Added ${item.name} as a Quick Sale item`);
       if (searchInputRef.current) searchInputRef.current.focus();
@@ -1381,6 +1675,8 @@ export default function POSScreen({
 
       // Clear cart first
       clearCart();
+      cartDisplayOrderRef.current = null;
+      setCartDisplayOrder([]);
 
       const items = Array.isArray(data.cartData)
         ? data.cartData
@@ -1454,34 +1750,73 @@ export default function POSScreen({
 
   /* Phone lookup for B2C */
   function handlePhoneChange(e) {
-    const value = e.target.value;
+    const value = normalizeCustomerPhone(e.target.value);
+    const existing = value.length === 10
+      ? customers.find(
+          (customer) =>
+            (customer.companyId == null ||
+              String(customer.companyId) === String(shiftCompanyId || "")) &&
+            normalizeCustomerPhone(customer.phone) === value,
+        )
+      : null;
 
-    // BLOCK anything except digits
-    if (value !== "" && !/^[0-9]+$/.test(value)) {
-      return;
-    }
-
-    // BLOCK more than 10 digits
-    if (value.length > 10) {
-      return;
-    }
-
-    let existing = null;
-
-    // Find customer when exactly 10 digits are entered
-    if (value.length === 10) {
-      existing = customers.find(
-        (p) => String(p.phone || "").trim() === value.trim(),
-      );
-    }
-
-    setCustomerInfo({
-      ...customerInfo,
+    setCustomerInfo((previous) => ({
+      ...previous,
       phone: value,
-      name: existing ? existing.name : customerInfo.name,
-    });
+      name: existing?.name || (previous.phone === value ? previous.name : ""),
+    }));
+    setLoyaltyPoints(Number(existing?.loyalty_points) || 0);
+    setCustomerSearchActive(Boolean(value));
+    setCustomerSuggestionsOpen(Boolean(value));
+    setCustomerLookupError("");
+    setCustomerHighlightedIndex(-1);
+  }
 
-    setLoyaltyPoints(existing?.loyalty_points || 0);
+  function selectCustomerSuggestion(customer) {
+    const phone = String(customer.phone || "").trim();
+    setCustomerInfo((previous) => ({
+      ...previous,
+      phone: normalizeCustomerPhone(phone),
+      name: customer.name || "",
+    }));
+    setLoyaltyPoints(Number(customer.loyalty_points) || 0);
+    upsertCustomer(customer);
+    setCustomerSearchActive(false);
+    setCustomerSuggestionsOpen(false);
+    setCustomerSuggestions([]);
+    setCustomerLookupError("");
+    setCustomerHighlightedIndex(-1);
+  }
+
+  function handleCustomerPhoneKeyDown(event) {
+    if (event.key === "Escape") {
+      setCustomerSuggestionsOpen(false);
+      setCustomerHighlightedIndex(-1);
+      return;
+    }
+    if (event.key === "ArrowDown" && customerSuggestions.length > 0) {
+      event.preventDefault();
+      setCustomerSuggestionsOpen(true);
+      setCustomerHighlightedIndex((index) =>
+        index < 0 ? 0 : (index + 1) % customerSuggestions.length,
+      );
+    } else if (event.key === "ArrowUp" && customerSuggestions.length > 0) {
+      event.preventDefault();
+      setCustomerSuggestionsOpen(true);
+      setCustomerHighlightedIndex((index) =>
+        index < 0
+          ? customerSuggestions.length - 1
+          : (index - 1 + customerSuggestions.length) %
+            customerSuggestions.length,
+      );
+    } else if (
+      event.key === "Enter" &&
+      customerSuggestionsOpen &&
+      customerHighlightedIndex >= 0
+    ) {
+      event.preventDefault();
+      selectCustomerSuggestion(customerSuggestions[customerHighlightedIndex]);
+    }
   }
 
   const handleCustomerNameChange = (e) => {
@@ -1502,6 +1837,16 @@ export default function POSScreen({
   async function handleSave(paymentDetails, receiptPaymentDetails) {
     if (cart.length === 0) {
       toast.error("Cart is empty");
+      return;
+    }
+    if (
+      editMode &&
+      actualTotal + 0.001 <
+        returnCreditApplied + loyaltyRedemptionAmount
+    ) {
+      toast.error(
+        "The edited invoice total cannot be lower than its saved return-credit and loyalty redemptions.",
+      );
       return;
     }
 
@@ -1662,6 +2007,15 @@ export default function POSScreen({
 
         const createdSale =
           created?.data?.data ?? created?.data ?? created ?? null;
+        if (createdSale?.customerId && finalCustomerInfo.phone) {
+          upsertCustomer({
+            id: createdSale.customerId,
+            companyId: loggedInCompanyId,
+            name: createdSale.customerName || finalCustomerInfo.name,
+            phone: finalCustomerInfo.phone,
+            loyalty_points: Number(createdSale.loyaltyPointsBalance) || 0,
+          });
+        }
 
         // The create call only returns a summary; fetch the saved invoice so the
         // receipt shows the backend-calculated taxable value / GST / totals.
@@ -1691,8 +2045,7 @@ export default function POSScreen({
           savedBill?.createdAt ||
           savedBill?.created_at ||
           createdSale?.createdAt ||
-          createdSale?.created_at ||
-          new Date().toISOString();
+          createdSale?.created_at;
         const receiptSourceItems = getNonQuickSaleReceiptItems(savedItems, cart);
         const receiptItems = receiptSourceItems.map((sourceItem, i) => {
           const saved = savedItems.length ? sourceItem : null;
@@ -1854,7 +2207,15 @@ export default function POSScreen({
             savedBill?.totalAmount,
             num(createdSale?.totalAmount, Number(totals.grandTotal) || 0),
           ),
+          finalPayableAmount: num(
+            savedBill?.finalPayableAmount,
+            num(createdSale?.finalPayableAmount, payableTotal),
+          ),
           roundOff: num(savedBill?.roundOff, Number(totals.roundOff) || 0),
+          paymentRoundOff: num(
+            savedBill?.paymentRoundOff,
+            num(createdSale?.paymentRoundOff, paymentRoundOff),
+          ),
           returnCreditAmount: Number(
             createdSale?.returnCredit?.appliedAmount ?? returnCreditApplied,
           ) || 0,
@@ -2206,6 +2567,7 @@ export default function POSScreen({
             grandTotal: payableTotal,
             preCreditGrandTotal: actualTotal,
             roundOff: roundOff,
+            paymentRoundOff,
             returnCreditAmount: returnCreditApplied,
             loyaltyRedemptionAmount,
             itemDiscount,
@@ -2412,20 +2774,79 @@ export default function POSScreen({
 
         {/* ═══ CUSTOMER IDENTIFICATION ═══ */}
         <div className="bf-custrow">
-          <div className="bf-phone">
-            <span>+91</span>
-            <input
-              type="tel"
-              name="phone"
-              ref={customerPhoneInputRef}
-              placeholder="Customer phone"
-              aria-label="Customer phone number"
-              value={customerInfo.phone || ""}
-              onChange={handlePhoneChange}
-              maxLength={10}
-              inputMode="numeric"
-              autoComplete="tel"
-            />
+          <div className="bf-customer-search" ref={customerSearchRef}>
+            <div className="bf-phone">
+              <span>+91</span>
+              <input
+                type="tel"
+                name="phone"
+                ref={customerPhoneInputRef}
+                placeholder="Customer phone"
+                aria-label="Customer phone number"
+                aria-busy={customerLookupLoading}
+                aria-autocomplete="list"
+                aria-expanded={customerSuggestionsOpen}
+                aria-controls="b2c-customer-suggestions"
+                aria-activedescendant={
+                  customerHighlightedIndex >= 0
+                    ? `b2c-customer-suggestion-${customerHighlightedIndex}`
+                    : undefined
+                }
+                value={customerInfo.phone || ""}
+                onChange={handlePhoneChange}
+                onFocus={() => {
+                  if (normalizeCustomerPhone(customerInfo.phone)) {
+                    setCustomerSearchActive(true);
+                    setCustomerSuggestionsOpen(true);
+                  }
+                }}
+                onKeyDown={handleCustomerPhoneKeyDown}
+                maxLength={10}
+                inputMode="numeric"
+                autoComplete="tel"
+              />
+            </div>
+            {customerSuggestionsOpen &&
+              normalizeCustomerPhone(customerInfo.phone) && (
+                <div
+                  className="bf-customer-dropdown"
+                  id="b2c-customer-suggestions"
+                  role="listbox"
+                >
+                  {customerLookupLoading && (
+                    <div className="bf-customer-dropdown__status" role="status">
+                      Searching customers…
+                    </div>
+                  )}
+                  {customerLookupError && (
+                    <div className="bf-customer-dropdown__status is-error" role="status">
+                      {customerLookupError}
+                    </div>
+                  )}
+                  {customerSuggestions.map((customer, index) => (
+                    <button
+                      type="button"
+                      key={customer.id || customer.phone}
+                      id={`b2c-customer-suggestion-${index}`}
+                      className={`bf-customer-dropdown__item${index === customerHighlightedIndex ? " is-active" : ""}`}
+                      role="option"
+                      aria-selected={index === customerHighlightedIndex}
+                      onMouseEnter={() => setCustomerHighlightedIndex(index)}
+                      onClick={() => selectCustomerSuggestion(customer)}
+                    >
+                      <strong>{customer.name}</strong>
+                      <span>{customer.phone}</span>
+                    </button>
+                  ))}
+                  {!customerLookupLoading &&
+                    !customerLookupError &&
+                    customerSuggestions.length === 0 && (
+                      <div className="bf-customer-dropdown__status">
+                        No customers match this mobile prefix.
+                      </div>
+                    )}
+                </div>
+              )}
           </div>
           <div className="bf-namefield">
             <input
@@ -2510,7 +2931,7 @@ export default function POSScreen({
                       </td>
                     </tr>
                   ) : (
-                    displayCart.map((item, idx) => {
+                    visibleCart.map((item, idx) => {
                         const displayItem = item;
                         const isQuickSaleItem = item.cartItemType === "QUICK_SALE";
                         const productStock = findProduct(products, item.productId);
@@ -2609,14 +3030,13 @@ export default function POSScreen({
                         const totalQuantity = Number(
                           item.totalQuantity ?? item.quantity,
                         );
-                        const paidOnlyAmount =
-                          storedFreeQuantity > 0 && totalQuantity > 0
+                        const itemTotal =
+                          !editMode && storedFreeQuantity > 0 && totalQuantity > 0
                             ? (lineTotal *
                                 (Number(item.paidQuantity) ||
                                   Math.max(0, totalQuantity - storedFreeQuantity))) /
                               totalQuantity
                             : lineTotal;
-                        const itemTotal = paidOnlyAmount;
                         const rate = Number(item.price) || 0;
                         const mrpValue = Number(item.mrp) || 0;
                         const brandName = isQuickSaleItem ? "" : brandNameFor(productStock);
@@ -2630,7 +3050,16 @@ export default function POSScreen({
                         })();
 
                         return (
-                          <tr key={item.cartLineId || item.productId || idx}>
+                          <tr
+                            key={item.cartLineId || item.productId || idx}
+                            ref={(node) => {
+                              const cartLineId = String(
+                                item.cartLineId || item.productId || idx,
+                              );
+                              if (node) cartRowRefs.current.set(cartLineId, node);
+                              else cartRowRefs.current.delete(cartLineId);
+                            }}
+                          >
                             <td className="c serial">{String(idx + 1).padStart(2, "0")}</td>
                             <td>
                               <div className="bf-item__name">{item.productName}</div>
@@ -2642,15 +3071,23 @@ export default function POSScreen({
                                       : "GST verified"}
                                   </span>
                                 )}
-                                {brandName && <>Brand: {brandName}</>}
-                                {batchLabel && <>{brandName ? " | " : ""}Batch: {batchLabel}</>}
-                                {item.hsnCode && <>{brandName || batchLabel ? " | " : ""}HSN: {item.hsnCode}</>}
+                                {batchLabel && <>Batch: {batchLabel}</>}
                                 {item.priceGroupKey && (
-                                  <>{brandName || batchLabel || item.hsnCode ? " | " : ""}MRP Group · {item.batchAllocations?.length || 0} FIFO batch{item.batchAllocations?.length === 1 ? "" : "es"}</>
+                                  <>MRP Group · {item.batchAllocations?.length || 0} FIFO batch{item.batchAllocations?.length === 1 ? "" : "es"}</>
                                 )}
                               </div>
-                              {totalStockLabel && (
-                                <div className="bf-item__meta">Stock: {totalStockLabel}</div>
+                              {(brandName || item.hsnCode || totalStockLabel) && (
+                                <div className="bf-item__key-info">
+                                  {brandName && (
+                                    <span><b>Brand:</b> {brandName}</span>
+                                  )}
+                                  {item.hsnCode && (
+                                    <span><b>HSN:</b> {item.hsnCode}</span>
+                                  )}
+                                  {totalStockLabel && (
+                                    <span><b>Stock:</b> {totalStockLabel}</span>
+                                  )}
+                                </div>
                               )}
                               {lowStock && (
                                 <span className="bf-stock-low">LOW: {formatQuantity(item.batchAvailableQuantity)} LEFT IN BATCH</span>
@@ -2683,6 +3120,25 @@ export default function POSScreen({
                                   <small>Final offer and amount are rechecked at checkout.</small>
                                 </div>
                               )}
+                              {!previewPromotion &&
+                                item.offerName &&
+                                isFirstProductLine && (
+                                  <div className="bf-offer">
+                                    <strong>
+                                      <FiTag /> OFFER APPLIED: {item.offerName}
+                                    </strong>
+                                    {Number(item.discountPercent) > 0 && (
+                                      <span>
+                                        Discount {Number(item.discountPercent)}%
+                                      </span>
+                                    )}
+                                    {Number(item.discountAmount) > 0 && (
+                                      <span>
+                                        Discount {formatCurrency(item.discountAmount)}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                             </td>
                             <td>
                               <div>{item.sku || "—"}</div>
@@ -2795,11 +3251,15 @@ export default function POSScreen({
                               )}
                             </td>
                             <td className="r">
-                              <strong>{money(rate)}</strong>
+                              <strong className="bf-item__rate">{money(rate)}</strong>
                               {isWeightProduct(item) && <span className="bf-unit">/ KG</span>}
                             </td>
                             <td className="r">
-                              {mrpValue > 0 ? <span className="bf-mrp">{money(mrpValue)}</span> : "—"}
+                              {mrpValue > 0 ? (
+                                <span className="bf-mrp">{money(mrpValue)}</span>
+                              ) : (
+                                "—"
+                              )}
                             </td>
                             <td className="r">
                               <span className="bf-disc">
@@ -2877,28 +3337,55 @@ export default function POSScreen({
             </div>
 
             <div className="bf-summary">
-              {returnCredit && (
+              {(returnCredit || (editMode && editingBill?.returnCredit)) && (
                 <div className="bf-sum bf-sum--green">
                   <span>
                     Return credit
                     <small>
-                      {returnCredit.code}
-                      {Number(returnCredit.remainingAmount) > returnCreditApplied &&
+                      {returnCredit?.code || editingBill?.returnCredit?.code}
+                      {Number(returnCredit?.remainingAmount) > returnCreditApplied &&
                         ` · ${formatCurrency(Number(returnCredit.remainingAmount) - returnCreditApplied)} remains`}
                     </small>
                   </span>
                   <span>
                     <strong>-{rupees(returnCreditApplied)}</strong>{" "}
-                    <button
-                      type="button"
-                      className="bf-link"
-                      onClick={() => setReturnCredit(null)}
-                      disabled={loadingReturnCredit}
-                      aria-label="Remove return credit"
-                    >
-                      REMOVE
-                    </button>
+                    {!editMode && (
+                      <button
+                        type="button"
+                        className="bf-link"
+                        onClick={() => setReturnCredit(null)}
+                        disabled={loadingReturnCredit}
+                        aria-label="Remove return credit"
+                      >
+                        REMOVE
+                      </button>
+                    )}
                   </span>
+                </div>
+              )}
+              {loyaltyRedemptionAmount > 0 && (
+                <div className="bf-sum bf-sum--green">
+                  <span>
+                    Loyalty redemption
+                    <small>
+                      {Number(
+                        editingBill?.loyaltyPointsRedeemed ||
+                          boundedLoyaltyPointsToRedeem ||
+                          0,
+                      )}{" "}
+                      points
+                    </small>
+                  </span>
+                  <strong>-{rupees(loyaltyRedemptionAmount)}</strong>
+                </div>
+              )}
+              {paymentRoundOff !== 0 && (
+                <div className="bf-sum">
+                  <span>Payment round-off:</span>
+                  <strong>
+                    {paymentRoundOff > 0 ? "+" : "-"}
+                    {rupees(Math.abs(paymentRoundOff))}
+                  </strong>
                 </div>
               )}
               <div className="bf-sum"><span>Subtotal (taxable):</span><strong>{rupees(totals.subtotal)}</strong></div>
@@ -2941,7 +3428,7 @@ export default function POSScreen({
 
             <div className="bf-net">
               <div className="bf-net__top">
-                <span>{returnCreditApplied > 0 ? "AMOUNT DUE" : "NET PAYABLE AMOUNT"}</span>
+                <span>{returnCreditApplied > 0 || loyaltyRedemptionAmount > 0 ? "AMOUNT DUE" : "NET PAYABLE AMOUNT"}</span>
                 <span>{promotionPreviewLoading ? "CHECKING OFFERS…" : cart.length ? "AWAITING SETTLEMENT" : "EMPTY CART"}</span>
               </div>
               <div className="bf-net__amt">{rupees(payableTotal)}</div>

@@ -14,7 +14,7 @@ import { getProductBaseUnit } from "../../utils/quantityUnits";
 import { matchesProductSearch } from "../../utils/productSearch";
 
 export default function ProductTable() {
-  const { products, categories, brands, refreshProducts } = useAppStore();
+  const { products, categories, brands, companies, refreshProducts } = useAppStore();
   const { bulkUpdateStock } = useInventoryStore();
   const toast = useToast();
 
@@ -22,7 +22,9 @@ export default function ProductTable() {
   const [edits, setEdits] = useState({}); // { id: { field: value } }
   const [search, setSearch] = useState("");
   const [batchProduct, setBatchProduct] = useState(null);
-  const [barcodeProduct, setBarcodeProduct] = useState(null);
+  const [barcodeProducts, setBarcodeProducts] = useState([]);
+  const [barcodePrintCopies, setBarcodePrintCopies] = useState(1);
+  const [selectedBarcodeProductIds, setSelectedBarcodeProductIds] = useState([]);
 
   const debouncedSearch = useDebounce(search, 250);
   const brandNamesById = useMemo(
@@ -57,6 +59,49 @@ export default function ProductTable() {
 
   const { page, totalPages, paginated, from, to, total, goToPage } =
     usePagination(filteredProducts, 10);
+  const selectedBarcodeProducts = useMemo(() => {
+    const selectedIds = new Set(selectedBarcodeProductIds);
+    return (products || []).filter((product) =>
+      selectedIds.has(String(product.id || product._id)),
+    );
+  }, [products, selectedBarcodeProductIds]);
+  const pageProductIds = paginated.map((product) =>
+    String(product.id || product._id),
+  );
+  const allPageProductsSelected =
+    pageProductIds.length > 0 &&
+    pageProductIds.every((id) => selectedBarcodeProductIds.includes(id));
+  const companyRecord = Array.isArray(companies) ? companies[0] : companies;
+  const storeName =
+    companyRecord?.display_name ||
+    companyRecord?.legal_name ||
+    companyRecord?.companyName ||
+    companyRecord?.name ||
+    '';
+
+  function openBarcodePrint(items, copies = 1) {
+    setBarcodeProducts(items);
+    setBarcodePrintCopies(copies);
+  }
+
+  function toggleBarcodeProduct(id, selected) {
+    setSelectedBarcodeProductIds((current) =>
+      selected
+        ? current.includes(id)
+          ? current
+          : [...current, id]
+        : current.filter((selectedId) => selectedId !== id),
+    );
+  }
+
+  function togglePageBarcodeProducts(selected) {
+    setSelectedBarcodeProductIds((current) => {
+      const pageIds = new Set(pageProductIds);
+      return selected
+        ? [...new Set([...current, ...pageProductIds])]
+        : current.filter((id) => !pageIds.has(id));
+    });
+  }
 
   function handleEdit(id, field, value) {
     setEdits((prev) => ({
@@ -109,15 +154,18 @@ export default function ProductTable() {
 
       {/* Barcode Printing Modal */}
       <Modal
-        open={!!barcodeProduct}
-        onClose={() => setBarcodeProduct(null)}
-        title={`Print Barcode Labels — ${barcodeProduct?.name}`}
+        open={barcodeProducts.length > 0}
+        onClose={() => setBarcodeProducts([])}
+        title="Print Barcode Labels"
+        size="xlg"
       >
-        {barcodeProduct && (
+        {barcodeProducts.length > 0 && (
           <BarcodeLabelPrint
-            product={barcodeProduct}
-            quantity={10}
-            onClose={() => setBarcodeProduct(null)}
+            products={barcodeProducts}
+            quantity={barcodePrintCopies}
+            companyName={storeName}
+            onClose={() => setBarcodeProducts([])}
+            onBarcodeSaved={refreshProducts}
           />
         )}
       </Modal>
@@ -153,6 +201,15 @@ export default function ProductTable() {
           }}
           style={{ maxWidth: 360 }}
         />
+        <Button
+          variant="secondary"
+          icon={<FiPrinter />}
+          disabled={selectedBarcodeProducts.length === 0}
+          onClick={() => openBarcodePrint(selectedBarcodeProducts)}
+          title="Print labels for selected products"
+        >
+          Print Selected ({selectedBarcodeProducts.length})
+        </Button>
       </div>
 
       <div className="table-wrapper">
@@ -161,6 +218,16 @@ export default function ProductTable() {
           <table className="data-table">
             <thead>
               <tr>
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all products on this page for barcode labels"
+                    checked={allPageProductsSelected}
+                    onChange={(event) =>
+                      togglePageBarcodeProducts(event.target.checked)
+                    }
+                  />
+                </th>
                 <th>#</th>
                 <th>Product Name</th>
                 <th>HSN Code</th>
@@ -186,6 +253,16 @@ export default function ProductTable() {
                           : undefined,
                       }}
                     >
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${p.name} for barcode labels`}
+                          checked={selectedBarcodeProductIds.includes(id)}
+                          onChange={(event) =>
+                            toggleBarcodeProduct(id, event.target.checked)
+                          }
+                        />
+                      </td>
                       <td
                         style={{
                           color: "var(--text-muted)",
@@ -297,7 +374,7 @@ export default function ProductTable() {
                             variant="secondary"
                             size="sm"
                             icon={<FiPrinter />}
-                            onClick={() => setBarcodeProduct(p)}
+                            onClick={() => openBarcodePrint([p], 12)}
                             title="Print Barcode Labels"
                           >
                             Barcode
@@ -310,7 +387,7 @@ export default function ProductTable() {
               ) : (
                 <tr>
                   <td
-                    colSpan="7"
+                    colSpan="8"
                     style={{
                       textAlign: "center",
                       padding: "40px 20px",
@@ -345,7 +422,17 @@ export default function ProductTable() {
                 }}
               >
                 <div className="bill-card-mobile__row">
-                  <span style={{ fontWeight: 700 }}>{p.name}</span>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${p.name} for barcode labels`}
+                      checked={selectedBarcodeProductIds.includes(id)}
+                      onChange={(event) =>
+                        toggleBarcodeProduct(id, event.target.checked)
+                      }
+                    />
+                    <span style={{ fontWeight: 700 }}>{p.name}</span>
+                  </label>
                   <span
                     style={{
                       fontFamily: "monospace",
@@ -382,7 +469,7 @@ export default function ProductTable() {
                       variant="secondary"
                       size="sm"
                       icon={<FiPrinter />}
-                      onClick={() => setBarcodeProduct(p)}
+                      onClick={() => openBarcodePrint([p], 12)}
                     >
                       Barcode
                     </Button>

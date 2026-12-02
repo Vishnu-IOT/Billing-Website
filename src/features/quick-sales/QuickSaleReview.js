@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FiCheck, FiClock, FiLink, FiSearch, FiShield, FiUnlock, FiX } from 'react-icons/fi';
 import {
   fetchQuickSaleAliasAuditAPI,
   fetchQuickSaleAliasesAPI,
+  fetchQuickSaleProductBatchesAPI,
   mapQuickSaleAliasAPI,
   reviewQuickSaleAliasAPI,
   unlinkQuickSaleAliasAPI,
@@ -10,6 +11,7 @@ import {
 } from '../../api/quickSales';
 import { formatCurrency } from '../../utils/currency';
 import { hasPermission } from '../../utils/permissions';
+import { refreshProductsAfterInventoryChange } from '../../store/refreshProductsAfterInventoryChange';
 import useAppStore from '../../store/appStore';
 import useAuthStore from '../../store/authStore';
 import './QuickSaleReview.css';
@@ -34,6 +36,10 @@ function formatStatus(value) {
   return String(value || '').replace(/_/g, ' ').toLowerCase();
 }
 
+function formatBatchDate(value) {
+  return value ? String(value).slice(0, 10) : '—';
+}
+
 export default function QuickSaleReview() {
   const user = useAuthStore((state) => state.user);
   const products = useAppStore((state) => state.products);
@@ -44,10 +50,15 @@ export default function QuickSaleReview() {
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [drafts, setDrafts] = useState({});
   const [productSearch, setProductSearch] = useState({});
   const [selectedProducts, setSelectedProducts] = useState({});
+  const [batchOptions, setBatchOptions] = useState({});
+  const [selectedBatchIds, setSelectedBatchIds] = useState({});
+  const [loadingBatches, setLoadingBatches] = useState({});
+  const batchRequestIds = useRef({});
   const [unlinkReasons, setUnlinkReasons] = useState({});
   const [audit, setAudit] = useState({});
   const [selectedAlias, setSelectedAlias] = useState(null);
@@ -109,6 +120,7 @@ export default function QuickSaleReview() {
     const actionKey = `${aliasId}:${action}`;
     setBusyAction(actionKey);
     setError('');
+    setSuccess('');
     try {
       await callback();
       const refreshedRows = await loadAliases(pagination.page);
@@ -139,13 +151,52 @@ export default function QuickSaleReview() {
 
   async function handleMap(alias) {
     const productId = selectedProducts[alias.id];
-    if (!productId) {
-      setError('Choose a registered product before mapping this alias.');
+    const batchId = selectedBatchIds[alias.id];
+    if (!productId || !batchId) {
+      setError('Choose a registered product and an available batch before linking.');
       return;
     }
-    await runAction(alias.id, 'map', () =>
-      mapQuickSaleAliasAPI(alias.id, Number(productId)),
+    const linked = await runAction(alias.id, 'map', () =>
+      mapQuickSaleAliasAPI(alias.id, Number(productId), Number(batchId)),
     );
+    if (linked) {
+      setSuccess(`Linked ${alias.name} and deducted ${alias.linkableQuantity || 0} units from the selected batch.`);
+      try {
+        await refreshProductsAfterInventoryChange('Quick Sale batch link');
+      } catch (refreshError) {
+        setError(refreshError.message || 'The link was saved, but inventory could not be refreshed.');
+      }
+    }
+  }
+
+  async function handleProductSelection(alias, productId) {
+    const requestId = (batchRequestIds.current[alias.id] || 0) + 1;
+    batchRequestIds.current[alias.id] = requestId;
+    setSelectedProducts((current) => ({ ...current, [alias.id]: productId }));
+    setSelectedBatchIds((current) => ({ ...current, [alias.id]: '' }));
+    setBatchOptions((current) => ({ ...current, [alias.id]: [] }));
+    setError('');
+    setSuccess('');
+    if (!productId) {
+      setLoadingBatches((current) => ({ ...current, [alias.id]: false }));
+      return;
+    }
+
+    setLoadingBatches((current) => ({ ...current, [alias.id]: true }));
+    try {
+      const batches = await fetchQuickSaleProductBatchesAPI(alias.id, Number(productId));
+      if (batchRequestIds.current[alias.id] === requestId) {
+        setBatchOptions((current) => ({ ...current, [alias.id]: batches }));
+      }
+    } catch (batchError) {
+      if (batchRequestIds.current[alias.id] === requestId) {
+        setError(batchError.message || 'Could not load batches for the selected product.');
+      }
+    } finally {
+      if (batchRequestIds.current[alias.id] === requestId) {
+        setLoadingBatches((current) => ({ ...current, [alias.id]: false }));
+      }
+    }
   }
 
   async function handleUnlink(alias) {
@@ -159,6 +210,12 @@ export default function QuickSaleReview() {
     );
     if (succeeded) {
       setUnlinkReasons((current) => ({ ...current, [alias.id]: '' }));
+      setSuccess('Quick Sale mapping removed and the recorded batch quantity was restored.');
+      try {
+        await refreshProductsAfterInventoryChange('Quick Sale batch unlink');
+      } catch (refreshError) {
+        setError(refreshError.message || 'The unlink was saved, but inventory could not be refreshed.');
+      }
     }
   }
 
@@ -196,6 +253,26 @@ export default function QuickSaleReview() {
   ];
   const selectedDraft = selectedAlias ? drafts[selectedAlias.id] || {} : {};
   const selectedOptions = selectedAlias ? productOptions(productSearch[selectedAlias.id]) : [];
+  const selectedProductId = selectedAlias
+    ? Number(selectedProducts[selectedAlias.id] || 0)
+    : 0;
+  const selectedProduct = products.find((product) =>
+    Number(product.id || product._id) === selectedProductId,
+  );
+  const selectedBatchList = selectedAlias
+    ? batchOptions[selectedAlias.id] || []
+    : [];
+  const selectedBatchId = selectedAlias
+    ? Number(selectedBatchIds[selectedAlias.id] || 0)
+    : 0;
+  const selectedBatch = selectedBatchList.find((batch) => Number(batch.id) === selectedBatchId);
+  const linkableQuantity = Number(selectedAlias?.linkableQuantity || 0);
+  const selectedBatchHasStock = Boolean(
+    selectedBatch &&
+    !selectedBatch.isExpired &&
+    Number(selectedBatch.availableQuantity || 0) >= linkableQuantity &&
+    Number(selectedBatch.availableQuantity || 0) > 0,
+  );
   const selectedActionBusy = (action) =>
     selectedAlias && busyAction === `${selectedAlias.id}:${action}`;
   const pageStart = pagination.total
@@ -371,6 +448,7 @@ export default function QuickSaleReview() {
                         className="quick-sale-review__open"
                         onClick={() => {
                           setError('');
+                          setSuccess('');
                           setSelectedAlias(alias);
                         }}
                       >
@@ -438,6 +516,7 @@ export default function QuickSaleReview() {
 
             <div className="quick-sale-review__modal-body">
               {error && <div role="alert" className="quick-sale-review__error">{error}</div>}
+              {success && <div role="status" className="quick-sale-review__success">{success}</div>}
               <section className="quick-sale-review__alias-summary">
                 <div className="quick-sale-review__alias-title">
                   <div>
@@ -463,7 +542,15 @@ export default function QuickSaleReview() {
                   <div className="quick-sale-review__linked-product">
                     <span>Linked registered product</span>
                     <strong>{selectedAlias.linkedProduct.name}</strong>
+                    {selectedAlias.linkedProduct.barcode && (
+                      <small>Barcode: {selectedAlias.linkedProduct.barcode}</small>
+                    )}
                     {selectedAlias.linkedProduct.sku && <small>SKU: {selectedAlias.linkedProduct.sku}</small>}
+                    {selectedAlias.linkedBatch && (
+                      <small>
+                        Batch {selectedAlias.linkedBatch.batchNumber} · reconciled quantity {selectedAlias.linkedQuantity}
+                      </small>
+                    )}
                   </div>
                 )}
               </section>
@@ -524,13 +611,19 @@ export default function QuickSaleReview() {
                 <div className="quick-sale-review__section-heading">
                   <div>
                     <h3>Map to master catalog</h3>
-                    <p>Link this register alias to an existing product without changing historical sales.</p>
+                    <p>Reconcile its historical quantity against one selected batch; future sales use the registered product.</p>
                   </div>
                   <span className={`quick-sale-badge ${selectedAlias.mappingStatus === 'LINKED' ? 'is-verified' : 'is-pending'}`}>
                     {selectedAlias.mappingStatus === 'LINKED' ? 'Product linked' : 'Pending link'}
                   </span>
                 </div>
-                {canMap ? (
+                {selectedAlias.mappingStatus === 'LINKED' ? (
+                  <p className="quick-sale-review__read-only">
+                    {selectedAlias.linkedBatch
+                      ? `Linked to batch ${selectedAlias.linkedBatch.batchNumber}; ${selectedAlias.linkedQuantity} historical units were deducted.`
+                      : 'This is an older product mapping without a batch reconciliation. Unlink it before creating a batch-linked mapping.'}
+                  </p>
+                ) : canMap ? (
                   <div className="quick-sale-review__edit-grid quick-sale-review__mapping-grid">
                     <label className="quick-sale-review__field quick-sale-review__field--wide">
                       <span>Search registered products</span>
@@ -547,28 +640,134 @@ export default function QuickSaleReview() {
                       <span>Target registered product</span>
                       <select
                         value={selectedProducts[selectedAlias.id] || ''}
-                        onChange={(event) => setSelectedProducts((current) => ({
-                          ...current,
-                          [selectedAlias.id]: event.target.value,
-                        }))}
+                        onChange={(event) => handleProductSelection(selectedAlias, event.target.value)}
                         aria-label={`Registered product for ${selectedAlias.name}`}
                       >
                         <option value="">Choose product</option>
+                        {selectedProduct && !selectedOptions.some((product) =>
+                          Number(product.id || product._id) === selectedProductId,
+                        ) && (
+                          <option value={selectedProductId} key={selectedProductId}>
+                            {selectedProduct.name}{selectedProduct.barcode ? ` · ${selectedProduct.barcode}` : ''}
+                          </option>
+                        )}
                         {selectedOptions.map((product) => (
                           <option value={product.id} key={product.id}>
-                            {product.name}{product.sku ? ` · ${product.sku}` : ''}
+                            {product.name}{product.barcode ? ` · ${product.barcode}` : product.sku ? ` · ${product.sku}` : ''}
                           </option>
                         ))}
                       </select>
                     </label>
-                    <button
-                      type="button"
-                      className="quick-sale-review__primary"
-                      disabled={!selectedProducts[selectedAlias.id] || selectedActionBusy('map')}
-                      onClick={() => handleMap(selectedAlias)}
-                    >
-                      <FiLink /> {selectedActionBusy('map') ? 'Linking…' : 'Save product link'}
-                    </button>
+                    {selectedProductId > 0 && (
+                      <>
+                        <div className="quick-sale-review__link-quantity">
+                          <span>Quick Sale quantity to reconcile</span>
+                          <strong>{linkableQuantity}</strong>
+                          <small>
+                            Historical quantity sold, less recorded returns
+                            {linkableQuantity === 0 ? '; no stock deduction is needed' : ''}
+                          </small>
+                        </div>
+                        <div className="quick-sale-review__selected-product">
+                          <strong>{selectedProduct?.name || 'Selected product'}</strong>
+                          <span>{selectedProduct?.barcode ? `Barcode: ${selectedProduct.barcode}` : 'No barcode recorded'}</span>
+                        </div>
+                        <div className="quick-sale-review__batch-picker">
+                          <div className="quick-sale-review__batch-heading">
+                            <strong>Choose one batch</strong>
+                            <span>{loadingBatches[selectedAlias.id] ? 'Loading batches…' : `${selectedBatchList.length} available batch${selectedBatchList.length === 1 ? '' : 'es'}`}</span>
+                          </div>
+                          {loadingBatches[selectedAlias.id] ? (
+                            <p className="quick-sale-review__read-only">Loading product batches…</p>
+                          ) : selectedBatchList.length ? (
+                            <div className="quick-sale-review__batch-table-wrap">
+                              <table className="quick-sale-review__batch-table">
+                                <thead>
+                                  <tr>
+                                    <th>Select</th>
+                                    <th>Batch</th>
+                                    <th>Mfg date</th>
+                                    <th>Expiry date</th>
+                                    <th>MRP</th>
+                                    <th>Available</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {selectedBatchList.map((batch) => {
+                                    const enoughStock = Number(batch.availableQuantity || 0) >= linkableQuantity;
+                                    return (
+                                      <tr
+                                        key={batch.id}
+                                        className={selectedBatchId === Number(batch.id) ? 'is-selected' : ''}
+                                      >
+                                        <td>
+                                          <input
+                                            type="radio"
+                                            name={`quick-sale-batch-${selectedAlias.id}`}
+                                            value={batch.id}
+                                            checked={selectedBatchId === Number(batch.id)}
+                                            disabled={Boolean(batch.isExpired)}
+                                            onChange={() => setSelectedBatchIds((current) => ({
+                                              ...current,
+                                              [selectedAlias.id]: String(batch.id),
+                                            }))}
+                                            aria-label={`Select batch ${batch.batchNumber}`}
+                                          />
+                                        </td>
+                                        <td>
+                                          <strong>{batch.batchNumber}</strong>
+                                          {batch.isExpired && <small className="is-expired">Expired</small>}
+                                          {!batch.isExpired && !enoughStock && linkableQuantity > 0 && (
+                                            <small className="is-expired">Insufficient stock</small>
+                                          )}
+                                        </td>
+                                        <td>{formatBatchDate(batch.mfgDate)}</td>
+                                        <td>{formatBatchDate(batch.expiryDate)}</td>
+                                        <td>{formatCurrency(batch.mrp || 0)}</td>
+                                        <td>{batch.availableQuantity}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <p className="quick-sale-review__read-only">No batches with available stock were found for this product and company.</p>
+                          )}
+                        </div>
+                        {selectedBatch && (
+                          <div className={`quick-sale-review__batch-summary ${selectedBatchHasStock ? 'is-valid' : 'is-invalid'}`}>
+                            <div>
+                              <span>Selected batch</span>
+                              <strong>{selectedBatch.batchNumber}</strong>
+                            </div>
+                            <div>
+                              <span>Required quantity</span>
+                              <strong>{linkableQuantity}</strong>
+                            </div>
+                            <div>
+                              <span>Available quantity</span>
+                              <strong>{selectedBatch.availableQuantity}</strong>
+                            </div>
+                            {!selectedBatchHasStock && (
+                              <small>
+                                {selectedBatch.isExpired
+                                  ? 'This batch has expired.'
+                                  : 'Select a non-expired batch with enough stock.'}
+                              </small>
+                            )}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="quick-sale-review__primary"
+                          disabled={!selectedBatchHasStock || selectedActionBusy('map') || loadingBatches[selectedAlias.id]}
+                          onClick={() => handleMap(selectedAlias)}
+                        >
+                          <FiLink /> {selectedActionBusy('map') ? 'Linking and deducting stock…' : 'Confirm product and batch link'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <p className="quick-sale-review__read-only">

@@ -1,4 +1,9 @@
-import { formatDateForInput, parseDateFromInput, todayISO } from './date';
+import {
+  formatDateForInput,
+  formatTime12Hour,
+  parseDateFromInput,
+  todayISO,
+} from './date';
 
 describe('DD/MM/YYYY date inputs', () => {
   test('formats the local calendar day without shifting it to the previous UTC date', () => {
@@ -28,5 +33,31 @@ describe('DD/MM/YYYY date inputs', () => {
     expect(parseDateFromInput('12/13/2026')).toBeNull();
     expect(parseDateFromInput('12/11/26')).toBeNull();
     expect(parseDateFromInput('')).toBe('');
+  });
+});
+
+describe('12-hour invoice time formatting', () => {
+  test('formats local times consistently with uppercase AM/PM', () => {
+    expect(formatTime12Hour(new Date(2026, 2, 20, 9, 5))).toBe('09:05 AM');
+    expect(formatTime12Hour(new Date(2026, 2, 20, 12, 0))).toBe('12:00 PM');
+    expect(formatTime12Hour(new Date(2026, 2, 20, 0, 7))).toBe('12:07 AM');
+    expect(formatTime12Hour(new Date(2026, 2, 20, 15, 45))).toBe('03:45 PM');
+  });
+
+  test('does not use the current time for missing or invalid values', () => {
+    expect(formatTime12Hour(null)).toBe('—');
+    expect(formatTime12Hour('')).toBe('—');
+    expect(formatTime12Hour('not-a-date')).toBe('—');
+    expect(formatTime12Hour(new Date(Number.NaN))).toBe('—');
+  });
+
+  test('keeps a historical timestamp stable regardless of current time', () => {
+    const historicalTime = new Date(2020, 0, 2, 8, 30);
+    jest.useFakeTimers().setSystemTime(new Date(2026, 10, 1, 23, 59));
+    try {
+      expect(formatTime12Hour(historicalTime)).toBe('08:30 AM');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -167,6 +167,9 @@ export function InvoiceItemsTable({
   taxType = null,
   onBarcodeScan,
   onCreateMissingBarcode,
+  rowKeys = [],
+  toolbarContent,
+  emptyMessage,
 }) {
   const isMobile = useIsMobile();
   const { columns } = useInvoiceColumnStore();
@@ -202,7 +205,12 @@ export function InvoiceItemsTable({
         </button>
       </div>
 
-      {isMobile ? (
+      {toolbarContent}
+      {emptyMessage && items.length === 0 ? (
+        <div className="invoice-items-empty-state" role="status">
+          {emptyMessage}
+        </div>
+      ) : isMobile ? (
         <MobileItems
           items={items}
           products={products}
@@ -216,6 +224,7 @@ export function InvoiceItemsTable({
           taxType={taxType}
           onBarcodeScan={onBarcodeScan}
           onCreateMissingBarcode={onCreateMissingBarcode}
+          rowKeys={rowKeys}
         />
       ) : (
         <DesktopTable
@@ -231,6 +240,7 @@ export function InvoiceItemsTable({
           taxType={taxType}
           onBarcodeScan={onBarcodeScan}
           onCreateMissingBarcode={onCreateMissingBarcode}
+          rowKeys={rowKeys}
         />
       )}
 
@@ -314,6 +324,7 @@ function DesktopTable({
   taxType,
   onBarcodeScan,
   onCreateMissingBarcode,
+  rowKeys,
 }) {
   console.log(items);
   function renderCell(col, item, idx) {
@@ -797,7 +808,7 @@ function DesktopTable({
         </thead>
         <tbody>
           {items.map((item, idx) => (
-            <tr key={idx}>
+            <tr key={rowKeys[idx] ?? idx}>
               {activeColumns.map((col) => (
                 <td
                   key={col.id}
@@ -862,6 +873,7 @@ function MobileItems({
   taxType,
   onBarcodeScan,
   onCreateMissingBarcode,
+  rowKeys,
 }) {
   // Mobile stacks the fields. We filter out the read-only totals to group them at the bottom.
   const inputCols = activeColumns.filter(
@@ -891,7 +903,7 @@ function MobileItems({
     >
       {items.map((item, idx) => (
         <div
-          key={idx}
+          key={rowKeys[idx] ?? idx}
           className="invoice-item-card"
           style={{
             border: '1px solid var(--border)',

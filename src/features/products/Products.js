@@ -33,6 +33,8 @@ import {
 import "../../styles/products.css";
 import useSalesStore from "../../store/salesStore";
 import usePurchaseStore from "../../store/purchaseStore";
+import useAuthStore from "../../store/authStore";
+import { hasPermission } from "../../utils/permissions";
 import BrandManagerModal from "../../components/shared/BrandManagerModal";
 import ProductVariantModal from "../../components/shared/ProductVariantModal";
 import { MdOutlineEdit } from "react-icons/md";
@@ -43,6 +45,7 @@ import {
   normalizeWeightQuantity,
 } from "../../utils/quantityUnits";
 import { matchesProductSearch } from "../../utils/productSearch";
+import { generateProductBarcodeAPI } from "../../api/products";
 
 const EMPTY_FORM = {
   name: "",
@@ -152,6 +155,11 @@ export default function Products({
   const saleBills = useSalesStore((s) => s.saleBills);
   const loadAllPurchaseBills = usePurchaseStore((s) => s.loadAllBills);
   const purchaseBills = usePurchaseStore((s) => s.purchaseBills);
+  const currentUser = useAuthStore((s) => s.user);
+  const canEditPurchaseBills = hasPermission(
+    currentUser,
+    "purchases.invoices.edit",
+  );
   const toast = useToast();
 
   const [search, setSearch] = useState("");
@@ -161,9 +169,12 @@ export default function Products({
   const [form, setForm] = useState(() => ({
     ...EMPTY_FORM,
     ...(embeddedCreate ? initialValues || {} : {}),
+    ...(embeddedCreate ? { barcode: initialValues?.barcode ?? "" } : {}),
+    ...(embeddedCreate ? { HSNCode: initialValues?.HSNCode ?? "" } : {}),
     ...(embeddedCreate ? { stockQuantity: 0 } : {}),
   }));
   const [saving, setSaving] = useState(false);
+  const [generatingBarcode, setGeneratingBarcode] = useState(false);
   const [activeProduct, setActiveProduct] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [brandModalOpen, setBrandModalOpen] = useState(false);
@@ -519,6 +530,8 @@ export default function Products({
     setForm({
       ...EMPTY_FORM,
       ...prod,
+      HSNCode: prod.HSNCode ?? "",
+      barcode: prod.barcode ?? "",
       unitType: isWeightProduct(prod) ? "WEIGHT" : "PIECE",
       baseUnit: prod.baseUnit || (isWeightProduct(prod) ? "KG" : "PCS"),
       allowDecimalQuantity: prod.allowDecimalQuantity ?? isWeightProduct(prod),
@@ -542,11 +555,11 @@ export default function Products({
   function validateForm() {
     const errors = {};
     // Product Name
-    if (!form.name.trim()) {
+    if (!String(form.name ?? "").trim()) {
       errors.name = "Product name is required";
     }
     // HSN Code is optional, but validate its format when provided.
-    const hsnLength = form.HSNCode.trim().length;
+    const hsnLength = String(form.HSNCode ?? "").trim().length;
     if (
       hsnLength > 0 &&
       hsnLength !== 2 &&
@@ -557,7 +570,7 @@ export default function Products({
       errors.HSNCode = "HSN Code must contain 2, 4, 6, or 8 digits";
     }
 
-    if (!form.barcode) {
+    if (!String(form.barcode ?? "").trim()) {
       errors.barcode = "Barcode is required";
     }
     // Purchase Price
@@ -648,6 +661,7 @@ export default function Products({
     } = form;
     return {
       ...rest,
+      barcode: String(form.barcode ?? "").trim(),
       purchasePrice: form.purchasePrice,
       purchasePriceType: normalizePriceType(form.purchasePriceType),
       sellingPrice: form.salesPrice,
@@ -668,6 +682,24 @@ export default function Products({
           unbatchedAcquisitionCost: Number(unbatchedAcquisitionCost),
         }),
     };
+  }
+
+  async function handleGenerateBarcode() {
+    setGeneratingBarcode(true);
+    try {
+      const barcode = await generateProductBarcodeAPI();
+      setForm((current) => ({ ...current, barcode }));
+      setFormErrors((current) => {
+        const next = { ...current };
+        delete next.barcode;
+        return next;
+      });
+      toast.success("Unique barcode generated. Save the product to apply it.");
+    } catch (error) {
+      toast.error(error?.message || "Failed to generate a barcode");
+    } finally {
+      setGeneratingBarcode(false);
+    }
   }
 
   async function handleSave(e) {
@@ -886,6 +918,7 @@ export default function Products({
 
         txns.push({
           id: `purchase-${bill.id || bill._id}-${matchingItems[0]?.id || 0}`,
+          purchaseBillId: bill.id || bill._id,
           invoiceNo: bill.invoiceNumber || bill.invoiceNo || "—",
           billType: "Purchase",
           partyName,
@@ -999,13 +1032,36 @@ export default function Products({
             )}
           </div>
           <div className="form-group form-col-fulls">
-            <label className="form-label">
-              Barcode <span style={{ color: "red" }}>*</span>
-            </label>
+            <div
+              className="form-label"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "var(--sp-2)",
+              }}
+            >
+              <label htmlFor="product-barcode">
+                Barcode <span style={{ color: "red" }}>*</span>
+              </label>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={generatingBarcode}
+                disabled={Boolean(String(form.barcode ?? "").trim())}
+                onClick={handleGenerateBarcode}
+                title="Generate a barcode when this field is empty"
+              >
+                Generate Barcode
+              </Button>
+            </div>
             <input
+              id="product-barcode"
               className="form-input"
               placeholder="Enter Barcode"
               value={form.barcode}
+              disabled={generatingBarcode}
               onChange={(e) =>
                 setForm((f) => ({ ...f, barcode: e.target.value }))
               }
@@ -1024,7 +1080,7 @@ export default function Products({
               inputMode="numeric"
               maxLength={8}
               placeholder="Enter HSN Code (optional)"
-              value={form.HSNCode}
+              value={form.HSNCode ?? ""}
               onChange={(e) => {
                 const value = e.target.value;
 
@@ -2025,6 +2081,7 @@ export default function Products({
                               <th>Quantity</th>
                               <th>Rate</th>
                               <th>Total Amount</th>
+                              {canEditPurchaseBills && <th>Actions</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -2067,6 +2124,24 @@ export default function Products({
                                 <td style={{ fontWeight: 600 }}>
                                   {formatCurrency(txn.totalAmount)}
                                 </td>
+                                {canEditPurchaseBills && (
+                                  <td>
+                                    {txn.billType === "Purchase" && txn.purchaseBillId && (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        title="Edit Purchase Bill"
+                                        aria-label={`Edit purchase bill ${txn.invoiceNo}`}
+                                        onClick={() => {
+                                          window.location.hash = `purchase/edit/${txn.purchaseBillId}`;
+                                        }}
+                                      >
+                                        <MdOutlineEdit />
+                                        Edit
+                                      </Button>
+                                    )}
+                                  </td>
+                                )}
                               </tr>
                             ))}
                           </tbody>
