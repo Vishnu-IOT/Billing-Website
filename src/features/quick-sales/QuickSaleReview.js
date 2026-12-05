@@ -14,6 +14,7 @@ import { hasPermission } from '../../utils/permissions';
 import { refreshProductsAfterInventoryChange } from '../../store/refreshProductsAfterInventoryChange';
 import useAppStore from '../../store/appStore';
 import useAuthStore from '../../store/authStore';
+import useInventoryStore from '../../store/inventoryStore';
 import './QuickSaleReview.css';
 
 const GST_RATES = [0, 0.1, 0.25, 1.5, 3, 5, 6, 12, 18, 28, 40];
@@ -43,6 +44,10 @@ function formatBatchDate(value) {
 export default function QuickSaleReview() {
   const user = useAuthStore((state) => state.user);
   const products = useAppStore((state) => state.products);
+  const warehouses = useInventoryStore((state) => state.warehouses);
+  const warehouseStatus = useInventoryStore((state) => state.warehouseInventoryStatus);
+  const loadWarehouses = useInventoryStore((state) => state.loadWarehouses);
+  const loadWarehouseStatus = useInventoryStore((state) => state.loadWarehouseInventoryStatus);
   const [tab, setTab] = useState('pending');
   const [filters, setFilters] = useState(emptyFilters);
   const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
@@ -57,11 +62,13 @@ export default function QuickSaleReview() {
   const [selectedProducts, setSelectedProducts] = useState({});
   const [batchOptions, setBatchOptions] = useState({});
   const [selectedBatchIds, setSelectedBatchIds] = useState({});
+  const [selectedWarehouseIds, setSelectedWarehouseIds] = useState({});
   const [loadingBatches, setLoadingBatches] = useState({});
   const batchRequestIds = useRef({});
   const [unlinkReasons, setUnlinkReasons] = useState({});
   const [audit, setAudit] = useState({});
   const [selectedAlias, setSelectedAlias] = useState(null);
+  const [warehouseLoadError, setWarehouseLoadError] = useState('');
 
   const canVerify = hasPermission(user, 'quick-sales.aliases.verify');
   const canMap = hasPermission(user, 'quick-sales.aliases.map');
@@ -94,6 +101,29 @@ export default function QuickSaleReview() {
   useEffect(() => {
     loadAliases(1);
   }, [loadAliases]);
+
+  useEffect(() => {
+    loadWarehouses();
+    loadWarehouseStatus().catch((loadError) => {
+      setWarehouseLoadError(loadError.message || String(loadError));
+    });
+  }, [loadWarehouseStatus, loadWarehouses]);
+
+  const activeWarehouses = useMemo(
+    () => warehouses.filter((warehouse) => warehouse.isActive !== false),
+    [warehouses],
+  );
+  useEffect(() => {
+    if (!warehouseStatus?.warehouseStockEnabled || activeWarehouses.length === 0) return;
+    const defaultWarehouse = activeWarehouses.find((warehouse) => warehouse.isDefault) || activeWarehouses[0];
+    setSelectedWarehouseIds((current) => {
+      const next = { ...current };
+      rows.forEach((alias) => {
+        if (!next[alias.id]) next[alias.id] = String(defaultWarehouse.id);
+      });
+      return next;
+    });
+  }, [activeWarehouses, rows, warehouseStatus?.warehouseStockEnabled]);
 
   const productOptions = useMemo(() => {
     const normalize = (value) => String(value || '').trim().toLowerCase();
@@ -152,12 +182,22 @@ export default function QuickSaleReview() {
   async function handleMap(alias) {
     const productId = selectedProducts[alias.id];
     const batchId = selectedBatchIds[alias.id];
+    const warehouseId = selectedWarehouseIds[alias.id];
     if (!productId || !batchId) {
       setError('Choose a registered product and an available batch before linking.');
       return;
     }
+    if (warehouseStatus?.warehouseStockEnabled && !warehouseId) {
+      setError('Choose a warehouse before linking stock.');
+      return;
+    }
     const linked = await runAction(alias.id, 'map', () =>
-      mapQuickSaleAliasAPI(alias.id, Number(productId), Number(batchId)),
+      mapQuickSaleAliasAPI(
+        alias.id,
+        Number(productId),
+        Number(batchId),
+        warehouseStatus?.warehouseStockEnabled ? Number(warehouseId) : undefined,
+      ),
     );
     if (linked) {
       setSuccess(`Linked ${alias.name} and deducted ${alias.linkableQuantity || 0} units from the selected batch.`);
@@ -169,7 +209,17 @@ export default function QuickSaleReview() {
     }
   }
 
-  async function handleProductSelection(alias, productId) {
+  async function handleProductSelection(alias, productId, warehouseIdOverride) {
+    const requestedWarehouseId = warehouseIdOverride !== undefined
+      ? warehouseIdOverride
+      : selectedWarehouseIds[alias.id];
+    if (
+      warehouseStatus?.warehouseStockEnabled &&
+      !Number(requestedWarehouseId || 0)
+    ) {
+      setError('Choose a warehouse before loading its available batches.');
+      return;
+    }
     const requestId = (batchRequestIds.current[alias.id] || 0) + 1;
     batchRequestIds.current[alias.id] = requestId;
     setSelectedProducts((current) => ({ ...current, [alias.id]: productId }));
@@ -184,7 +234,13 @@ export default function QuickSaleReview() {
 
     setLoadingBatches((current) => ({ ...current, [alias.id]: true }));
     try {
-      const batches = await fetchQuickSaleProductBatchesAPI(alias.id, Number(productId));
+      const batches = await fetchQuickSaleProductBatchesAPI(
+        alias.id,
+        Number(productId),
+        warehouseStatus?.warehouseStockEnabled
+          ? Number(requestedWarehouseId)
+          : undefined,
+      );
       if (batchRequestIds.current[alias.id] === requestId) {
         setBatchOptions((current) => ({ ...current, [alias.id]: batches }));
       }
@@ -196,6 +252,16 @@ export default function QuickSaleReview() {
       if (batchRequestIds.current[alias.id] === requestId) {
         setLoadingBatches((current) => ({ ...current, [alias.id]: false }));
       }
+    }
+  }
+
+  async function handleWarehouseSelection(alias, warehouseId) {
+    setSelectedWarehouseIds((current) => ({ ...current, [alias.id]: warehouseId }));
+    setSelectedBatchIds((current) => ({ ...current, [alias.id]: '' }));
+    setBatchOptions((current) => ({ ...current, [alias.id]: [] }));
+    const productId = selectedProducts[alias.id];
+    if (productId && warehouseId) {
+      await handleProductSelection(alias, productId, warehouseId);
     }
   }
 
@@ -625,6 +691,30 @@ export default function QuickSaleReview() {
                   </p>
                 ) : canMap ? (
                   <div className="quick-sale-review__edit-grid quick-sale-review__mapping-grid">
+                    {warehouseStatus?.warehouseStockEnabled && (
+                      <label className="quick-sale-review__field quick-sale-review__field--wide">
+                        <span>Warehouse for stock reconciliation</span>
+                        <select
+                          value={selectedWarehouseIds[selectedAlias.id] || ''}
+                          onChange={(event) => handleWarehouseSelection(selectedAlias, event.target.value)}
+                          aria-label={`Warehouse for ${selectedAlias.name}`}
+                        >
+                          <option value="">Choose warehouse</option>
+                          {activeWarehouses.map((warehouse) => (
+                            <option value={warehouse.id} key={warehouse.id}>
+                              {warehouse.name}{warehouse.isDefault ? ' · Default' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {!warehouseStatus && (
+                      <p className="quick-sale-review__read-only" role={warehouseLoadError ? 'alert' : 'status'}>
+                        {warehouseLoadError
+                          ? `Warehouse settings could not be verified: ${warehouseLoadError}`
+                          : 'Checking warehouse stock settings…'}
+                      </p>
+                    )}
                     <label className="quick-sale-review__field quick-sale-review__field--wide">
                       <span>Search registered products</span>
                       <input
@@ -640,6 +730,10 @@ export default function QuickSaleReview() {
                       <span>Target registered product</span>
                       <select
                         value={selectedProducts[selectedAlias.id] || ''}
+                        disabled={
+                          !warehouseStatus ||
+                          (warehouseStatus.warehouseStockEnabled && !selectedWarehouseIds[selectedAlias.id])
+                        }
                         onChange={(event) => handleProductSelection(selectedAlias, event.target.value)}
                         aria-label={`Registered product for ${selectedAlias.name}`}
                       >
@@ -761,7 +855,13 @@ export default function QuickSaleReview() {
                         <button
                           type="button"
                           className="quick-sale-review__primary"
-                          disabled={!selectedBatchHasStock || selectedActionBusy('map') || loadingBatches[selectedAlias.id]}
+                          disabled={
+                            !warehouseStatus ||
+                            (warehouseStatus.warehouseStockEnabled && !selectedWarehouseIds[selectedAlias.id]) ||
+                            !selectedBatchHasStock ||
+                            selectedActionBusy('map') ||
+                            loadingBatches[selectedAlias.id]
+                          }
                           onClick={() => handleMap(selectedAlias)}
                         >
                           <FiLink /> {selectedActionBusy('map') ? 'Linking and deducting stock…' : 'Confirm product and batch link'}

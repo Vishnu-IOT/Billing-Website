@@ -42,12 +42,10 @@ export default function BatchSelector({
   excludeIds = [],
   // Quantity entered on this line, used to warn when the batch cannot cover it.
   requestedQuantity,
-  allowUnbatchedStock = false,
   allowUnavailableSelection = false,
   hideControl = false,
 }) {
   const [batches, setBatches] = useState([]);
-  const [hasBatchRecords, setHasBatchRecords] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const onSelectRef = useRef(onSelect);
@@ -60,7 +58,6 @@ export default function BatchSelector({
   useEffect(() => {
     if (!productId) {
       setBatches([]);
-      setHasBatchRecords(false);
       setError('');
       return undefined;
     }
@@ -77,7 +74,6 @@ export default function BatchSelector({
         const data = response?.data?.data || response?.data || response;
         const fetched = Array.isArray(data) ? data : [];
         if (!active) return;
-        setHasBatchRecords(fetched.length > 0);
         const selectable =
           side === 'purchase'
             ? fetched
@@ -137,14 +133,7 @@ export default function BatchSelector({
   }
   if (hideControl && batches.length === 0) return null;
   if (batches.length === 0) {
-    if (allowUnbatchedStock && !hasBatchRecords) {
-      return (
-        <span className="price-gst-hint">
-          No batch records — product stock will be used
-        </span>
-      );
-    }
-    return <span className="price-gst-hint">No available batches</span>;
+    return <span className="price-gst-hint">No verified batches with available stock</span>;
   }
 
   const priceField = side === 'purchase' ? 'purchasePrice' : 'salePrice';

@@ -10,6 +10,13 @@ import {
   fetchStockTransfersAPI,
   createStockTransferAPI,
   receiveStockTransferAPI,
+  fetchWarehouseInventoryStatusAPI,
+  fetchWarehouseStockBalancesAPI,
+  fetchStockAdjustmentsAPI,
+  createStockAdjustmentAPI,
+  fetchInventoryReconciliationAPI,
+  approveInventoryReconciliationAPI,
+  updateWarehouseInventorySettingsAPI,
 } from '../api/inventory';
 
 const useInventoryStore = create((set, get) => ({
@@ -20,6 +27,13 @@ const useInventoryStore = create((set, get) => ({
   loadingWarehouses: false,
   loadingLedger: false,
   loadingTransfers: false,
+  warehouseInventoryStatus: null,
+  warehouseStockBalances: [],
+  stockAdjustments: [],
+  inventoryReconciliationCases: [],
+  inventoryReconciliationPagination: { page: 1, pageSize: 25, total: 0 },
+  loadingReconciliation: false,
+  loadingWarehouseInventory: false,
 
   // Warehouses Actions
   loadWarehouses: async () => {
@@ -126,6 +140,73 @@ const useInventoryStore = create((set, get) => ({
     } catch (err) {
       throw err;
     }
+  },
+
+  loadWarehouseInventoryStatus: async () => {
+    set({ loadingWarehouseInventory: true });
+    try {
+      const warehouseInventoryStatus = await fetchWarehouseInventoryStatusAPI();
+      set({ warehouseInventoryStatus, loadingWarehouseInventory: false });
+      return warehouseInventoryStatus;
+    } catch (err) {
+      set({ loadingWarehouseInventory: false });
+      throw err;
+    }
+  },
+
+  loadWarehouseStockBalances: async (params = {}) => {
+    const warehouseStockBalances = await fetchWarehouseStockBalancesAPI(params);
+    set({ warehouseStockBalances });
+    return warehouseStockBalances;
+  },
+
+  loadStockAdjustments: async (params = {}) => {
+    const stockAdjustments = await fetchStockAdjustmentsAPI(params);
+    set({ stockAdjustments });
+    return stockAdjustments;
+  },
+
+  createStockAdjustment: async (payload) => {
+    const result = await createStockAdjustmentAPI(payload);
+    await Promise.all([
+      get().loadStockAdjustments(),
+      get().loadWarehouseStockBalances(),
+      get().loadStockLedger(),
+    ]);
+    useAppStore.getState().refreshProducts();
+    return result;
+  },
+
+  loadInventoryReconciliation: async (params = {}) => {
+    set({ loadingReconciliation: true });
+    try {
+      const response = await fetchInventoryReconciliationAPI(params);
+      const inventoryReconciliationCases = response.data;
+      set({
+        inventoryReconciliationCases,
+        inventoryReconciliationPagination: response.pagination,
+      });
+      return inventoryReconciliationCases;
+    } finally {
+      set({ loadingReconciliation: false });
+    }
+  },
+
+  approveInventoryReconciliation: async (id, payload) => {
+    const response = await approveInventoryReconciliationAPI(id, payload);
+    useAppStore.getState().refreshProducts();
+    return response;
+  },
+
+  updateWarehouseInventorySettings: async (payload) => {
+    const warehouseInventoryStatus = await updateWarehouseInventorySettingsAPI(payload);
+    set((state) => ({
+      warehouseInventoryStatus: {
+        ...state.warehouseInventoryStatus,
+        ...warehouseInventoryStatus,
+      },
+    }));
+    return warehouseInventoryStatus;
   },
 }));
 

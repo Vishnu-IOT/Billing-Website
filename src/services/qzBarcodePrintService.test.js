@@ -9,6 +9,7 @@ import {
   selectBarcodePrinter,
 } from './qzBarcodePrintService';
 import { axios, getAuthHeaders } from '../api/client';
+import { PRN4_HEADER } from '../utils/prn4Epl';
 
 jest.mock('qz-tray', () => ({
   configs: { create: jest.fn(() => 'qz-config') },
@@ -97,16 +98,12 @@ describe('qzBarcodePrintService', () => {
     });
   });
 
-  test('sends validated PRN4 EPL rows as raw QZ commands', async () => {
+  test('sends PRN4 row images through QZ native EPL image conversion', async () => {
     await connectQZ();
-    const eplCommands = [
-      'I8,A\r\nq812\r\nO\r\nJF\r\nZT\r\nQ203,25\r\nN\r\n',
-      ...Array.from({ length: 12 }, () => 'GW0,0,1,1,80\r\n'),
-      'P1\r\n',
-    ].join('');
+    const imageBase64 = 'iVBORw0KGgo=';
 
     await expect(printBarcodeLabels({
-      eplCommands,
+      imageBase64,
       labels: 2,
       printerName: 'TVS LP 46 NEO',
     })).resolves.toEqual({ status: 'submitted', labelsQueued: 2 });
@@ -114,37 +111,37 @@ describe('qzBarcodePrintService', () => {
       encoding: 'ISO-8859-1',
       jobName: 'BillFlow PRN4 Barcode Labels',
     });
-    expect(qz.print).toHaveBeenCalledWith('qz-config', [{
-      type: 'raw',
-      format: 'command',
-      flavor: 'plain',
-      data: eplCommands,
-    }]);
+    expect(qz.print).toHaveBeenCalledWith('qz-config', [
+      PRN4_HEADER,
+      {
+        type: 'raw',
+        format: 'image',
+        flavor: 'base64',
+        data: imageBase64,
+        options: {
+          language: 'EPL',
+          x: 0,
+          y: 0,
+          quantization: 'alpha',
+        },
+      },
+      'P1\r\n',
+    ]);
   });
 
-  test('rejects malformed EPL and disconnected print requests', async () => {
+  test('rejects invalid PRN4 row images and disconnected print requests', async () => {
     await expect(printBarcodeLabels({
-      eplCommands: 'I8,A\nq812\nP1\n',
+      imageBase64: 'invalid',
       labels: 1,
       printerName: 'TVS LP 46 NEO',
     })).rejects.toThrow('QZ Tray is disconnected');
 
     await connectQZ();
     await expect(printBarcodeLabels({
-      eplCommands: 'I8,A\nq812\nP1\n',
+      imageBase64: 'invalid',
       labels: 1,
       printerName: 'TVS LP 46 NEO',
-    })).rejects.toThrow('invalid commands, dimensions, or graphic data');
-
-    await expect(printBarcodeLabels({
-      eplCommands: [
-        'I8,A\r\nq812\r\nO\r\nJF\r\nZT\r\nQ203,25\r\nN\r\n',
-        ...Array.from({ length: 6 }, () => 'GW800,0,2,1,FFFF\r\n'),
-        'P1\r\n',
-      ].join(''),
-      labels: 1,
-      printerName: 'TVS LP 46 NEO',
-    })).rejects.toThrow('invalid commands, dimensions, or graphic data');
+    })).rejects.toThrow('invalid PNG data or exceeds the QZ signing limit');
   });
 
   test('sends the TSPL test label to the exact discovered QZ printer', async () => {
@@ -163,7 +160,7 @@ describe('qzBarcodePrintService', () => {
       format: 'command',
       flavor: 'plain',
       data: [
-        'SIZE 50 mm, 25 mm\n',
+        'SIZE 25 mm, 25 mm\n',
         'GAP 3 mm, 0 mm\n',
         'CLS\n',
         'TEXT 20,20,"3",0,1,1,"TEST ITEM"\n',

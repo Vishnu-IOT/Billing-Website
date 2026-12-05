@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeCanvas } from 'qrcode.react';
 import { ensureProductBarcodeAPI } from '../../api/products';
 import {
   connectQZ,
@@ -405,7 +405,7 @@ const LABEL_PREVIEW_STYLES = `
   }
   .barcode-label__store-first,
   .barcode-label__store-second {
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 179)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 176)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.height)}mm;
     color: #000;
@@ -422,11 +422,11 @@ const LABEL_PREVIEW_STYLES = `
   }
   .barcode-label__store-second {
     top: ${dotsToMm(PRN4_LAYOUT.y.storeSecond)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 177)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 175)}mm;
   }
   .barcode-label__product {
     top: ${dotsToMm(PRN4_LAYOUT.y.product)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 169)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 167)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.product.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.product.height)}mm;
     color: #000;
@@ -445,14 +445,14 @@ const LABEL_PREVIEW_STYLES = `
     height: ${dotsToMm(PRN4_LAYOUT.qrSizeDots)}mm;
     background: #fff;
   }
-  .barcode-label__qr svg {
+  .barcode-label__qr canvas {
     display: block;
     width: 100%;
     height: 100%;
   }
   .barcode-label__mrp {
     top: ${dotsToMm(PRN4_LAYOUT.y.mrp)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 131)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 129)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.mrp.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.mrp.height)}mm;
     color: #000;
@@ -469,7 +469,7 @@ const LABEL_PREVIEW_STYLES = `
   }
   .barcode-label__selling-price {
     top: ${dotsToMm(PRN4_LAYOUT.y.price)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 164)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 162)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.price.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.price.height)}mm;
     color: #000;
@@ -814,7 +814,7 @@ export default function BarcodeLabelPrint({
       );
       for (const row of rows) {
         const result = await printBarcodeLabels({
-          eplCommands: row.commands,
+          imageBase64: row.imageBase64,
           labels: row.labels,
           printerName: selectedPrinter,
         });
@@ -883,7 +883,7 @@ export default function BarcodeLabelPrint({
             <span className="barcode-label-print__eyebrow">Barcode label station</span>
             <h2>Prepare print run</h2>
             <p className="barcode-label-print__intro-copy">
-              Set copies, review the four-column preview, then send labels to your printer.
+              Set copies, review four 25 × 25 mm labels per row, then print.
             </p>
           </div>
         </div>
@@ -945,7 +945,7 @@ export default function BarcodeLabelPrint({
             </div>
           </div>
           <p className="barcode-label-print__note">
-            QZ Tray sends PRN4 EPL with the saved product barcode inside a monochrome QR graphic. The original four-column X positions and media feed are retained. The installed TVS driver must accept raw EPL; thermal bill printing is separate.
+            Each row prints four 25 × 25 mm labels across approximately 100 mm of media. QZ Tray converts the monochrome row image into native EPL graphics, with the saved product barcode inside each QR code. Thermal bill printing is separate.
           </p>
           <div className="barcode-label-print__printer-controls">
             <label>
@@ -1002,7 +1002,7 @@ export default function BarcodeLabelPrint({
           <div>
             <span className="barcode-label-print__eyebrow">TSPL test</span>
             <h3 className="barcode-label-print__section-title">Printer test label preview</h3>
-            <p>50 × 25 mm · TEST ITEM · Code 128: 12345678</p>
+            <p>25 × 25 mm · TEST ITEM · Code 128: 12345678</p>
           </div>
           <Button
             variant="secondary"
@@ -1196,7 +1196,7 @@ export default function BarcodeLabelPrint({
                       role="img"
                       aria-label={`QR code ${barcode} for ${item.name}`}
                     >
-                      <QRCodeSVG
+                      <QRCodeCanvas
                         value={barcode}
                         size={PRN4_LAYOUT.qrSizeDots}
                         level="L"

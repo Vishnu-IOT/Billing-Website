@@ -40,7 +40,12 @@ import ProductVariantModal from "../../components/shared/ProductVariantModal";
 import { MdOutlineEdit } from "react-icons/md";
 import SearchableOptionSelect from "../../components/shared/SearchableOptionSelect";
 import {
+  getProductTransactionItems,
+  getProductTransactionQuantity,
+} from "./productTransactionHistory";
+import {
   formatQuantity,
+  getProductBaseUnit,
   isWeightProduct,
   normalizeWeightQuantity,
 } from "../../utils/quantityUnits";
@@ -61,7 +66,6 @@ const EMPTY_FORM = {
   taxRate: "",
   categoryId: "",
   stockQuantity: 0,
-  unbatchedAcquisitionCost: "",
   stockUnit: "PCS",
   unitType: "PIECE",
   baseUnit: "PCS",
@@ -153,6 +157,7 @@ export default function Products({
   const deleteProduct = useAppStore((s) => s.deleteProduct);
   const loadAllSalesBills = useSalesStore((s) => s.loadAllBills);
   const saleBills = useSalesStore((s) => s.saleBills);
+  const salesLoadError = useSalesStore((s) => s.error);
   const loadAllPurchaseBills = usePurchaseStore((s) => s.loadAllBills);
   const purchaseBills = usePurchaseStore((s) => s.purchaseBills);
   const currentUser = useAuthStore((s) => s.user);
@@ -642,11 +647,11 @@ export default function Products({
     const {
       /* eslint-disable no-unused-vars */
       salesPrice,
+      stockQuantity,
       unitType,
       baseUnit,
       allowDecimalQuantity,
       stockUnit,
-      unbatchedAcquisitionCost,
       calculatedProfit,
       profit,
       profitAmount,
@@ -671,16 +676,15 @@ export default function Products({
       unitType: unitType === "WEIGHT" ? "WEIGHT" : "PIECE",
       baseUnit: baseUnit || (unitType === "WEIGHT" ? "KG" : "PCS"),
       allowDecimalQuantity: Boolean(allowDecimalQuantity),
-      ...(!editProduct &&
+      ...(!editProduct && !embeddedCreate &&
         unitType === "WEIGHT" &&
         form.stockQuantity !== "" && {
           stockUnit: stockUnit || "KG",
         }),
+      ...(!editProduct && !embeddedCreate && {
+        stockQuantity: form.stockQuantity === "" ? 0 : Number(form.stockQuantity),
+      }),
       ...(embeddedCreate && { stockQuantity: 0 }),
-      ...(editProduct &&
-        unbatchedAcquisitionCost !== "" && {
-          unbatchedAcquisitionCost: Number(unbatchedAcquisitionCost),
-        }),
     };
   }
 
@@ -810,13 +814,12 @@ export default function Products({
     let totalSalesAmt = 0;
     let totalSalesBase = 0; // taxable value (GST-exclusive), backend baseRate
     (saleBills || []).forEach((bill) => {
-      const matchingItems = (bill.SalesItems || []).filter(
-        (item) => String(item.productId) === String(pId),
-      );
+      const matchingItems = getProductTransactionItems(bill, "sales", pId);
       matchingItems.forEach((item) => {
-        totalSalesQty += Number(item.quantity || 0);
+        const quantity = getProductTransactionQuantity(item);
+        totalSalesQty += quantity;
         const lineTotal = Number(
-          item.netRate || item.total || item.price * item.quantity || 0,
+          item.netRate || item.total || item.price * quantity || 0,
         );
         totalSalesAmt += lineTotal;
         totalSalesBase += Number(item.baseRate ?? lineTotal);
@@ -826,13 +829,12 @@ export default function Products({
     let totalPurchaseQty = 0;
     let totalPurchaseAmt = 0;
     (purchaseBills || []).forEach((bill) => {
-      const matchingItems = (bill.PurchaseItems || []).filter(
-        (item) => String(item.productId) === String(pId),
-      );
+      const matchingItems = getProductTransactionItems(bill, "purchase", pId);
       matchingItems.forEach((item) => {
-        totalPurchaseQty += Number(item.quantity || 0);
+        const quantity = getProductTransactionQuantity(item);
+        totalPurchaseQty += quantity;
         totalPurchaseAmt += Number(
-          item.netRate || item.total || item.price * item.quantity || 0,
+          item.netRate || item.total || item.price * quantity || 0,
         );
       });
     });
@@ -867,21 +869,21 @@ export default function Products({
 
     // Gather Sales
     (saleBills || []).forEach((bill) => {
-      const matchingItems = (bill.SalesItems || []).filter(
-        (item) => String(item.productId) === String(pId),
-      );
+      const matchingItems = getProductTransactionItems(bill, "sales", pId);
       if (matchingItems.length > 0) {
         const qtySold = matchingItems.reduce(
-          (sum, i) => sum + Number(i.quantity || 0),
+          (sum, i) => sum + getProductTransactionQuantity(i),
           0,
         );
         const totalAmt = matchingItems.reduce(
           (sum, i) =>
-            sum + Number(i.netRate || i.total || i.price * i.quantity || 0),
+            sum + Number(
+              i.netRate || i.total || i.price * getProductTransactionQuantity(i) || 0,
+            ),
           0,
         );
         const rate = matchingItems[0]?.price || activeProduct.salesPrice || 0;
-        const partyName = bill.name || bill.Party?.name || "Walk-in Customer";
+        const partyName = bill.name || bill.Party?.name || bill.party?.name || "Walk-in Customer";
 
         txns.push({
           id: `sale-${bill.id || bill._id}-${matchingItems[0]?.id || 0}`,
@@ -899,17 +901,17 @@ export default function Products({
 
     // Gather Purchases
     (purchaseBills || []).forEach((bill) => {
-      const matchingItems = (bill.PurchaseItems || []).filter(
-        (item) => String(item.productId) === String(pId),
-      );
+      const matchingItems = getProductTransactionItems(bill, "purchase", pId);
       if (matchingItems.length > 0) {
         const qtyPur = matchingItems.reduce(
-          (sum, i) => sum + Number(i.quantity || 0),
+          (sum, i) => sum + getProductTransactionQuantity(i),
           0,
         );
         const totalAmt = matchingItems.reduce(
           (sum, i) =>
-            sum + Number(i.netRate || i.total || i.price * i.quantity || 0),
+            sum + Number(
+              i.netRate || i.total || i.price * getProductTransactionQuantity(i) || 0,
+            ),
           0,
         );
         const rate =
@@ -1479,57 +1481,45 @@ export default function Products({
           </div>
           <div className="form-group">
             <label className="form-label">
-              Initial Stock (
-              {form.unitType === "WEIGHT" ? form.stockUnit : "PCS"})
+              {editProduct
+                ? `Current Stock (${getProductBaseUnit(editProduct)})`
+                : `Initial Stock (${form.unitType === "WEIGHT" ? form.stockUnit : "PCS"})`}
             </label>
-            <input
-              type="number"
-              min="0"
-              step={
-                form.unitType !== "WEIGHT" || form.stockUnit === "GRAM"
-                  ? "1"
-                  : "0.001"
-              }
-              className="form-input"
-              onWheel={(e) => e.target.blur()}
-              value={form.stockQuantity}
-              disabled={embeddedCreate}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, stockQuantity: e.target.value }))
-              }
-            />
-            {embeddedCreate && (
+            {editProduct ? (
+              <div className="form-input" aria-readonly="true">
+                {formatQuantity(editProduct.stockQuantity || 0)} {getProductBaseUnit(editProduct)}
+              </div>
+            ) : (
+              <input
+                type="number"
+                min="0"
+                step={
+                  form.unitType !== "WEIGHT" || form.stockUnit === "GRAM"
+                    ? "1"
+                    : "0.001"
+                }
+                className="form-input"
+                onWheel={(e) => e.target.blur()}
+                value={form.stockQuantity}
+                disabled={embeddedCreate}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, stockQuantity: e.target.value }))
+                }
+              />
+            )}
+            {editProduct && (
+              <span className="price-gst-hint">
+                On-hand stock is derived from verified batches. Use batch receipt,
+                adjustment, or reconciliation to change it.
+              </span>
+            )}
+            {embeddedCreate && !editProduct && (
               <span className="price-gst-hint">
                 Stock is received only when this purchase bill is saved.
               </span>
             )}
           </div>
-          {editProduct &&
-            Number(form.stockQuantity) > Number(editProduct.stockQuantity || 0) && (
-              <div className="form-group">
-                <label className="form-label">
-                  Acquisition Cost for Added Unbatched Stock (₹/unit)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  className="form-input"
-                  onWheel={(e) => e.target.blur()}
-                  value={form.unbatchedAcquisitionCost}
-                  onChange={(e) =>
-                    setForm((current) => ({
-                      ...current,
-                      unbatchedAcquisitionCost: e.target.value,
-                    }))
-                  }
-                />
-                <span className="price-gst-hint">
-                  Required when this stock increase adds unbatched quantity.
-                </span>
-              </div>
-            )}
-          {form.unitType === "WEIGHT" && (
+          {!editProduct && form.unitType === "WEIGHT" && (
             <div className="form-group">
               <label className="form-label">Opening Stock Unit</label>
               <select
@@ -2052,6 +2042,21 @@ export default function Products({
                   >
                     Combined Transaction History
                   </h3>
+
+                  {salesLoadError && (
+                    <div
+                      role="alert"
+                      style={{
+                        marginBottom: "var(--sp-3)",
+                        padding: "10px 12px",
+                        color: "var(--danger)",
+                        background: "var(--bg-hover)",
+                        borderRadius: "var(--radius-md)",
+                      }}
+                    >
+                      Sales bills could not be loaded: {salesLoadError}
+                    </div>
+                  )}
 
                   {combinedTransactions.length === 0 ? (
                     <div

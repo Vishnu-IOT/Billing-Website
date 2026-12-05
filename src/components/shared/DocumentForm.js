@@ -143,6 +143,13 @@ export default function DocumentForm({
     (party) => String(party.id || party._id) === String(selectedPartyId),
   ) || address || null;
   const selectedPartyRegistrationType = getPartyGstRegistrationType(selectedParty);
+  const selectableProducts = documentType === "SALE_INVOICE"
+    ? products.filter((product) =>
+        product.inventoryActive !== false &&
+        product.allowDirectSale !== false &&
+        product.inventoryType !== "RAW_MATERIAL"
+      )
+    : products;
   const supplierStateCode = stateCodeFromGSTIN(selectedParty?.GST);
   const rawCompanyStateCode = String(companyInfo.state_code || "").trim();
   const companyStateCode =
@@ -577,7 +584,6 @@ export default function DocumentForm({
       toast.error("Purchase Bill No is required");
       return;
     }
-
     setSaving(true);
     try {
       let createdRecord = null;
@@ -1315,7 +1321,7 @@ export default function DocumentForm({
                 ? "No products found in this purchase bill."
                 : null
             }
-            products={products}
+            products={selectableProducts}
             categories={categories}
             brands={brands}
             onUpdateItem={(idx, field, value) =>

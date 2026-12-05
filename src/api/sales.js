@@ -1,16 +1,11 @@
 import { axios, BASE_URL, getAuthHeaders } from './client';
 
 export async function fetchSaleBillsAPI() {
-  try {
-    const response = await axios.get(
-      `${BASE_URL}/sales/get-sales`,
-      getAuthHeaders()
-    );
-    return response.data || [];
-  } catch (err) {
-    console.error(err);
-    return [];
-  }
+  const response = await axios.get(
+    `${BASE_URL}/sales/get-sales`,
+    getAuthHeaders()
+  );
+  return response.data || [];
 }
 
 // Full invoice with the backend-calculated item values (baseRate, taxAmount, netRate)

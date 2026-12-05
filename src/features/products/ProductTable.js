@@ -1,7 +1,6 @@
 /* ===== PRODUCT TABLE (Adjust Items) ===== */
 import React, { useState, useMemo } from "react";
 import useAppStore from "../../store/appStore";
-import useInventoryStore from "../../store/inventoryStore";
 import { Button, ToastContainer, Pagination, Modal } from "../../components/ui";
 import { useToast } from "../../hooks/useToast";
 import { useDebounce } from "../../hooks/useDebounce";
@@ -15,7 +14,6 @@ import { matchesProductSearch } from "../../utils/productSearch";
 
 export default function ProductTable() {
   const { products, categories, brands, companies, refreshProducts } = useAppStore();
-  const { bulkUpdateStock } = useInventoryStore();
   const toast = useToast();
 
   const [saving, setSaving] = useState(false);
@@ -121,7 +119,7 @@ export default function ProductTable() {
     try {
       const payload = keys.map((id) => ({ id, ...edits[id] }));
       await updateProductsBulkAPI(payload);
-      toast.success("Inventory updated successfully");
+      toast.success("Product details updated successfully");
       setEdits({});
       await refreshProducts();
     } catch {
@@ -174,7 +172,7 @@ export default function ProductTable() {
         <div className="page-header__left">
           <h1>Adjust Items & Batches</h1>
           <p className="page-header__sub">
-            Bulk edit pricing, stock levels, batches, and barcode labels
+            Bulk edit pricing, manage batches, and print barcode labels
           </p>
         </div>
         <div
@@ -316,42 +314,8 @@ export default function ProductTable() {
                       </td>
                       <td>
                         <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                          <input
-                            className="form-input"
-                            style={{
-                              height: 32,
-                              minWidth: 70,
-                              textAlign: "right",
-                            }}
-                            type="number"
-                            step={p.unitType === "WEIGHT" ? "0.001" : "1"}
-                            value={e.stockQuantity ?? p.stockQuantity ?? ""}
-                            onChange={(ev) =>
-                              handleEdit(id, "stockQuantity", ev.target.value)
-                            }
-                          />
-                          <span>{getProductBaseUnit(p)}</span>
+                          <span>{e.stockQuantity ?? p.stockQuantity ?? 0} {getProductBaseUnit(p)}</span>
                         </div>
-                        {Number(e.stockQuantity ?? p.stockQuantity ?? 0) >
-                          Number(p.stockQuantity || 0) && (
-                          <input
-                            className="form-input"
-                            style={{ height: 30, minWidth: 140, marginTop: 5 }}
-                            type="number"
-                            min="0"
-                            step="0.0001"
-                            aria-label={`Acquisition cost for additional unbatched ${p.name} stock`}
-                            placeholder="Added stock cost / unit"
-                            value={e.unbatchedAcquisitionCost ?? ""}
-                            onChange={(ev) =>
-                              handleEdit(
-                                id,
-                                "unbatchedAcquisitionCost",
-                                ev.target.value,
-                              )
-                            }
-                          />
-                        )}
                       </td>
                       <td className="text-center">
                         <div

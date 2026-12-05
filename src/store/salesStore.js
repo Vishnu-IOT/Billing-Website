@@ -58,13 +58,19 @@ const useSalesStore = create((set, get) => ({
   },
 
   loadAllBills: async () => {
-    set({ loading: true });
+    set({ loading: true, error: null });
     try {
       const data = await fetchSaleBillsAPI();
       const bills = Array.isArray(data) ? data : (data?.data ?? []);
       set({ saleBills: bills, loading: false });
     } catch (err) {
-      set({ loading: false, error: err.message });
+      set({
+        loading: false,
+        error:
+          err.response?.data?.message ||
+          err.message ||
+          'Failed to load sales bills',
+      });
     }
   },
 

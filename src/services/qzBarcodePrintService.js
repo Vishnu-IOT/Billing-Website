@@ -3,10 +3,9 @@ import { axios, BASE_URL, getAuthHeaders } from '../api/client';
 import { PRN4_HEADER, PRN4_LAYOUT } from '../utils/prn4Epl';
 
 const BARCODE_PRINTER_STORAGE_KEY = 'billflow-barcode-qz-printer';
-const MAX_SIGNED_EPL_LENGTH = 17000;
-const GRAPHICS_PER_LABEL = 6;
+const MAX_SIGNED_IMAGE_LENGTH = 17000;
 const TSPL_TEST_COMMANDS = [
-  'SIZE 50 mm, 25 mm\n',
+  'SIZE 25 mm, 25 mm\n',
   'GAP 3 mm, 0 mm\n',
   'CLS\n',
   'TEXT 20,20,"3",0,1,1,"TEST ITEM"\n',
@@ -131,49 +130,16 @@ export async function getBarcodePrintStatus(printerName = getSelectedBarcodePrin
   };
 }
 
-function isValidPrn4Job(eplCommands, labels) {
-  if (
-    typeof eplCommands !== 'string' ||
-    eplCommands.length === 0 ||
-    eplCommands.length > MAX_SIGNED_EPL_LENGTH ||
-    !eplCommands.startsWith(PRN4_HEADER) ||
-    !eplCommands.endsWith('P1\r\n')
-  ) {
-    return false;
-  }
-
-  const body = eplCommands.slice(PRN4_HEADER.length);
-  if (!body.endsWith('P1\r\n')) return false;
-  const lines = body.slice(0, -4).split('\r\n').filter(Boolean);
-  if (lines.length !== labels * GRAPHICS_PER_LABEL) {
-    return false;
-  }
-
-  return lines.every((line) => {
-    const match = /^GW(\d+),(\d+),(\d+),(\d+),([0-9A-F]+)$/.exec(line);
-    if (!match) return false;
-    const [, xValue, yValue, bytesValue, heightValue, data] = match;
-    const x = Number(xValue);
-    const y = Number(yValue);
-    const bytesPerRow = Number(bytesValue);
-    const height = Number(heightValue);
-    return (
-      Number.isInteger(x) &&
-      Number.isInteger(y) &&
-      Number.isInteger(bytesPerRow) &&
-      Number.isInteger(height) &&
-      x >= 0 &&
-      y >= 0 &&
-      bytesPerRow > 0 &&
-      height > 0 &&
-      x + bytesPerRow * 8 <= PRN4_LAYOUT.printWidthDots &&
-      y + height <= PRN4_LAYOUT.labelHeightDots &&
-      data.length === bytesPerRow * height * 2
-    );
-  });
+function isValidPrn4Image(imageBase64) {
+  return (
+    typeof imageBase64 === 'string' &&
+    imageBase64.length > 0 &&
+    imageBase64.length <= MAX_SIGNED_IMAGE_LENGTH &&
+    /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(imageBase64)
+  );
 }
 
-export async function printBarcodeLabels({ eplCommands, labels, printerName }) {
+export async function printBarcodeLabels({ imageBase64, labels, printerName }) {
   const selected = String(printerName || '').trim();
   if (!isConnected()) {
     throw new Error('QZ Tray is disconnected. Start QZ Tray and connect again.');
@@ -184,20 +150,30 @@ export async function printBarcodeLabels({ eplCommands, labels, printerName }) {
   if (!Number.isInteger(labels) || labels < 1 || labels > PRN4_LAYOUT.columns.length) {
     throw new Error('A PRN4 print request must contain between one and four labels.');
   }
-  if (!isValidPrn4Job(eplCommands, labels)) {
-    throw new Error('A PRN4 EPL job has invalid commands, dimensions, or graphic data.');
+  if (!isValidPrn4Image(imageBase64)) {
+    throw new Error('A PRN4 row image has invalid PNG data or exceeds the QZ signing limit.');
   }
 
   const config = qz.configs.create(selected, {
     encoding: 'ISO-8859-1',
     jobName: 'BillFlow PRN4 Barcode Labels',
   });
-  const data = [{
-    type: 'raw',
-    format: 'command',
-    flavor: 'plain',
-    data: eplCommands,
-  }];
+  const data = [
+    PRN4_HEADER,
+    {
+      type: 'raw',
+      format: 'image',
+      flavor: 'base64',
+      data: imageBase64,
+      options: {
+        language: 'EPL',
+        x: 0,
+        y: 0,
+        quantization: 'alpha',
+      },
+    },
+    'P1\r\n',
+  ];
   await qz.print(config, data);
   return { status: 'submitted', labelsQueued: labels };
 }

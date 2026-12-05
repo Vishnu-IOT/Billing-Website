@@ -47,27 +47,27 @@ jest.mock('../../services/qzBarcodePrintService', () => ({
 jest.mock('../../utils/prn4Epl', () => ({
   PRN4_LAYOUT: {
     dpi: 203,
-    printWidthDots: 812,
-    labelWidthDots: 203,
-    labelHeightDots: 203,
+    printWidthDots: 800,
+    labelWidthDots: 200,
+    labelHeightDots: 200,
     verticalGapDots: 25,
-    columns: [788, 585, 382, 179],
-    qrSizeDots: 87,
+    columns: [776, 576, 376, 176],
+    qrSizeDots: 86,
     qrCenterOffsetDots: 34,
-    qrCenterRightMarginDots: 58,
+    qrCenterRightMarginDots: 57,
     textBoxes: {
-      store: { width: 152, height: 14 },
-      product: { width: 160, height: 18 },
-      mrp: { width: 136, height: 14 },
-      price: { width: 160, height: 22 },
+      store: { width: 150, height: 14 },
+      product: { width: 158, height: 18 },
+      mrp: { width: 134, height: 14 },
+      price: { width: 158, height: 22 },
     },
     y: {
       storeFirst: 3,
       storeSecond: 22,
-      product: 40,
-      qr: 58,
-      mrp: 150,
-      price: 173,
+      product: 39,
+      qr: 57,
+      mrp: 148,
+      price: 170,
     },
   },
   renderPrn4EplRows: jest.fn(),
@@ -98,7 +98,7 @@ describe('BarcodeLabelPrint', () => {
       const rows = [];
       for (let index = 0; index < labels.length; index += 4) {
         rows.push({
-          commands: 'PRN4 EPL ROW',
+          imageBase64: 'iVBORw0KGgo=',
           labels: Math.min(4, labels.length - index),
         });
       }
@@ -139,6 +139,9 @@ describe('BarcodeLabelPrint', () => {
     expect(container.querySelectorAll('.barcode-label:not(.barcode-label--empty)')).toHaveLength(2);
     expect(container.querySelector('[aria-label="QR code 00123456789012 for Sugar 1kg"]'))
       .toBeInTheDocument();
+    expect(container.querySelector('.barcode-label__qr canvas')).toHaveAttribute('width', '86');
+    expect(container.querySelector('.barcode-label__qr canvas')).toHaveAttribute('height', '86');
+    expect(container.querySelector('.barcode-label__qr svg')).not.toBeInTheDocument();
     expect(container.textContent).toContain('SHREE KAMACHI');
     expect(container.textContent).toContain('AMMAN STORE');
     expect(screen.getByRole('button', { name: 'Print Calibration Row' })).toBeDisabled();
@@ -192,10 +195,16 @@ describe('BarcodeLabelPrint', () => {
         .map((element) => element.textContent),
     ).toEqual(['Product 4', 'Product 3', 'Product 2', 'Product 1', 'Product 5']);
     expect(container.querySelector('style').textContent).toContain(
-      'grid-template-columns: repeat(4, 25.4mm)',
+      'grid-template-columns: repeat(4, 25.0246mm)',
     );
     expect(container.querySelector('style').textContent).toContain(
-      'width: 101.6mm',
+      'width: 25.0246mm',
+    );
+    expect(container.querySelector('style').textContent).toContain(
+      'height: 25.0246mm',
+    );
+    expect(container.querySelector('style').textContent).toContain(
+      'width: 100.0985mm',
     );
   });
 
@@ -234,7 +243,7 @@ describe('BarcodeLabelPrint', () => {
         expect.any(Map),
       );
       expect(printBarcodeLabels).toHaveBeenCalledWith({
-        eplCommands: 'PRN4 EPL ROW',
+        imageBase64: 'iVBORw0KGgo=',
         labels: 4,
         printerName: 'TVS LP 46 NEO',
       });
@@ -248,7 +257,7 @@ describe('BarcodeLabelPrint', () => {
     fireEvent.click(bulkButton);
     await waitFor(() => {
       expect(printBarcodeLabels).toHaveBeenLastCalledWith({
-        eplCommands: 'PRN4 EPL ROW',
+        imageBase64: 'iVBORw0KGgo=',
         labels: 1,
         printerName: 'TVS LP 46 NEO',
       });
@@ -283,7 +292,7 @@ describe('BarcodeLabelPrint', () => {
     );
 
     expect(screen.getByRole('region', { name: 'TSPL test label preview' }))
-      .toHaveTextContent('50 × 25 mm');
+      .toHaveTextContent('25 × 25 mm');
     expect(screen.getByRole('region', { name: 'EPL product label preview' }))
       .toHaveTextContent('Four labels per row');
     expect(screen.getByRole('button', { name: 'Print TSPL test label' }))
@@ -406,7 +415,7 @@ describe('BarcodeLabelPrint', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Print Calibration Row' }));
     await waitFor(() => {
       expect(printBarcodeLabels).toHaveBeenCalledWith({
-        eplCommands: 'PRN4 EPL ROW',
+        imageBase64: 'iVBORw0KGgo=',
         labels: 4,
         printerName: 'TVS LP 46 NEO',
       });
@@ -418,7 +427,7 @@ describe('BarcodeLabelPrint', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Print All Labels' }));
     await waitFor(() => {
       expect(printBarcodeLabels).toHaveBeenLastCalledWith({
-        eplCommands: 'PRN4 EPL ROW',
+        imageBase64: 'iVBORw0KGgo=',
         labels: 4,
         printerName: 'TVS LP 46 NEO',
       });
@@ -460,7 +469,7 @@ describe('BarcodeLabelPrint', () => {
     });
     expect(printBarcodeLabels.mock.calls.slice(1).map(([request]) => request)).toEqual(
       Array.from({ length: 5 }, () => ({
-        eplCommands: 'PRN4 EPL ROW',
+        imageBase64: 'iVBORw0KGgo=',
         labels: 4,
         printerName: 'TVS LP 46 NEO',
       })),

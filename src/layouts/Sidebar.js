@@ -68,7 +68,7 @@ const ownerSidebar = [
     ],
   },
   { key: "compliance", icon: <FiShield />, label: "Compliance Hub" },
-  { key: "inventory", icon: <FiBox />, label: "Inventory & Warehouses" },
+  { key: "inventory", icon: <FiBox />, label: "Inventory Managemment" },
   { key: "customers", icon: <FiUsers />, label: "Customers" },
   { key: "reports-hub", icon: <TbReport />, label: "Reports" },
   {

@@ -59,7 +59,7 @@ const GSTR2Report = lazy(() => import('../features/reports/GSTR2Report'));
 const GSTR3BReport = lazy(() => import('../features/reports/GSTR3BReport'));
 const MoreReports = lazy(() => import('../features/reports/MoreReports'));
 const ReportsHub = lazy(() => import('../features/reports/ReportsHub'));
-const InventoryHub = lazy(() => import('../features/inventory/InventoryHub'));
+const InventoryHub = lazy(() => import('../features/inventory/ProductInventoryHub'));
 const AccountingHub = lazy(() => import('../features/financials/AccountingHub'));
 const QuickSaleReview = lazy(() => import('../features/quick-sales/QuickSaleReview'));
 

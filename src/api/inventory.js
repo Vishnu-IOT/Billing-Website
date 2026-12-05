@@ -95,3 +95,290 @@ export async function receiveStockTransferAPI(id) {
     throw err.response?.data?.message || err.message;
   }
 }
+
+const throwInventoryRequestError = (err, action) => {
+  console.error(`${action} error:`, err);
+  throw err.response?.data?.message || err.message;
+};
+
+export async function fetchCompanyProductSettingsAPI() {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/product-settings`,
+      getAuthHeaders(),
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchCompanyProductSettingsAPI');
+  }
+}
+
+export async function saveCompanyProductSettingsAPI(productId, payload) {
+  try {
+    const response = await axios.put(
+      `${BASE_URL}/inventory/product-settings/${encodeURIComponent(productId)}`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'saveCompanyProductSettingsAPI');
+  }
+}
+
+export async function fetchProductInventoryBatchesAPI(params = {}) {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/batches`,
+      { params, ...getAuthHeaders() },
+    );
+    return {
+      data: response.data?.data || [],
+      pagination: response.data?.pagination || { page: 1, pageSize: 50, total: 0 },
+    };
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchProductInventoryBatchesAPI');
+  }
+}
+
+export async function fetchWarehouseInventoryStatusAPI() {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/warehouse-stock/status`,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchWarehouseInventoryStatusAPI');
+  }
+}
+
+export async function fetchWarehouseStockBalancesAPI(params = {}) {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/warehouse-stock/balances`,
+      { params, ...getAuthHeaders() },
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchWarehouseStockBalancesAPI');
+  }
+}
+
+export async function fetchStockAdjustmentsAPI(params = {}) {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/warehouse-stock/adjustments`,
+      { params, ...getAuthHeaders() },
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchStockAdjustmentsAPI');
+  }
+}
+
+export async function createStockAdjustmentAPI(payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/warehouse-stock/adjustments`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'createStockAdjustmentAPI');
+  }
+}
+
+export async function fetchInventoryReconciliationAPI(params = {}) {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/warehouse-stock/reconciliation`,
+      { params, ...getAuthHeaders() },
+    );
+    return {
+      data: response.data?.data || [],
+      pagination: response.data?.pagination || { page: 1, pageSize: 25, total: 0 },
+    };
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchInventoryReconciliationAPI');
+  }
+}
+
+export async function approveInventoryReconciliationAPI(id, payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/warehouse-stock/reconciliation/${id}/approve`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'approveInventoryReconciliationAPI');
+  }
+}
+
+export async function updateWarehouseInventorySettingsAPI(payload) {
+  try {
+    const response = await axios.put(
+      `${BASE_URL}/inventory/warehouse-stock/settings`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'updateWarehouseInventorySettingsAPI');
+  }
+}
+
+export async function fetchProductPackConfigurationsAPI() {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/pack-configurations`,
+      getAuthHeaders(),
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchProductPackConfigurationsAPI');
+  }
+}
+
+export async function saveProductPackConfigurationAPI(payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/pack-configurations`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'saveProductPackConfigurationAPI');
+  }
+}
+
+export async function fetchPackingOrdersAPI() {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/packing/orders`,
+      getAuthHeaders(),
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchPackingOrdersAPI');
+  }
+}
+
+export async function completePackingOrderAPI(payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/packing/orders`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'completePackingOrderAPI');
+  }
+}
+
+export async function cancelPackingOrderAPI(id, payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/packing/orders/${encodeURIComponent(id)}/cancel`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'cancelPackingOrderAPI');
+  }
+}
+
+export async function fetchProductionRecipesAPI() {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/production/recipes`,
+      getAuthHeaders(),
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchProductionRecipesAPI');
+  }
+}
+
+export async function createProductionRecipeAPI(payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/production/recipes`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'createProductionRecipeAPI');
+  }
+}
+
+export async function fetchProductionOrdersAPI() {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/inventory/production/orders`,
+      getAuthHeaders(),
+    );
+    return response.data?.data || [];
+  } catch (err) {
+    throwInventoryRequestError(err, 'fetchProductionOrdersAPI');
+  }
+}
+
+export async function createProductionOrderAPI(payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/production/orders`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'createProductionOrderAPI');
+  }
+}
+
+export async function startProductionOrderAPI(id) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/production/orders/${id}/start`,
+      {},
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'startProductionOrderAPI');
+  }
+}
+
+export async function completeProductionOrderAPI(id, payload) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/production/orders/${id}/complete`,
+      payload,
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'completeProductionOrderAPI');
+  }
+}
+
+export async function cancelProductionOrderAPI(id) {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/inventory/production/orders/${id}/cancel`,
+      {},
+      getAuthHeaders(),
+    );
+    return response.data?.data;
+  } catch (err) {
+    throwInventoryRequestError(err, 'cancelProductionOrderAPI');
+  }
+}

@@ -2,34 +2,34 @@ import html2canvas from 'html2canvas';
 
 export const PRN4_LAYOUT = Object.freeze({
   dpi: 203,
-  printWidthDots: 812,
-  labelWidthDots: 203,
-  labelHeightDots: 203,
+  printWidthDots: 800,
+  labelWidthDots: 200,
+  labelHeightDots: 200,
   verticalGapDots: 25,
-  columns: [788, 585, 382, 179],
-  qrSizeDots: 87,
+  columns: [776, 576, 376, 176],
+  qrSizeDots: 86,
   qrCenterOffsetDots: 34,
-  qrCenterRightMarginDots: 58,
+  qrCenterRightMarginDots: 57,
   textBoxes: {
-    store: { width: 152, height: 14 },
-    product: { width: 160, height: 18 },
-    mrp: { width: 136, height: 14 },
-    price: { width: 160, height: 22 },
+    store: { width: 150, height: 14 },
+    product: { width: 158, height: 18 },
+    mrp: { width: 134, height: 14 },
+    price: { width: 158, height: 22 },
   },
   y: {
     storeFirst: 3,
     storeSecond: 22,
-    product: 40,
-    qr: 58,
-    mrp: 150,
-    price: 173,
+    product: 39,
+    qr: 57,
+    mrp: 148,
+    price: 170,
   },
 });
 
-export const PRN4_HEADER = 'I8,A\r\nq812\r\nO\r\nJF\r\nZT\r\nQ203,25\r\nN\r\n';
+export const PRN4_HEADER = 'I8,A\r\nq800\r\nO\r\nJF\r\nZT\r\nQ200,25\r\nN\r\n';
 
 const LABELS_PER_ROW = PRN4_LAYOUT.columns.length;
-const MAX_EPL_ROW_LENGTH = 17000;
+const MAX_IMAGE_ROW_LENGTH = 17000;
 const RASTER_SCALE = PRN4_LAYOUT.dpi / 96;
 
 function hasInk(data, offset) {
@@ -94,7 +94,7 @@ export function cropBitmapToInk(bitmap, padding = 1) {
   };
 }
 
-export function bitmapToEplGraphicCommand(bitmap, anchorX, anchorY) {
+function bitmapPosition(bitmap, anchorX, anchorY) {
   const { width, height, data } = bitmap || {};
   if (
     !Number.isInteger(width) ||
@@ -109,8 +109,7 @@ export function bitmapToEplGraphicCommand(bitmap, anchorX, anchorY) {
     throw new Error('A PRN4 label graphic has invalid dimensions or position.');
   }
 
-  const bytesPerRow = Math.ceil(width / 8);
-  const paddedWidth = bytesPerRow * 8;
+  const paddedWidth = Math.ceil(width / 8) * 8;
   const sourceWidth = Number.isInteger(bitmap.sourceWidth) ? bitmap.sourceWidth : width;
   const sourceHeight = Number.isInteger(bitmap.sourceHeight) ? bitmap.sourceHeight : height;
   const offsetX = Number.isInteger(bitmap.offsetX) ? bitmap.offsetX : 0;
@@ -128,25 +127,13 @@ export function bitmapToEplGraphicCommand(bitmap, anchorX, anchorY) {
     throw new Error('A PRN4 label graphic falls outside the configured print area.');
   }
 
-  const rows = [];
-  const leftPadding = paddedWidth - width;
-  for (let outputY = 0; outputY < height; outputY += 1) {
-    const row = new Uint8Array(bytesPerRow);
-    for (let sourceX = 0; sourceX < width; sourceX += 1) {
-      const sourceY = height - outputY - 1;
-      const rotatedSourceX = width - sourceX - 1;
-      const offset = (sourceY * width + rotatedSourceX) * 4;
-      if (!hasInk(data, offset)) continue;
-      const outputX = leftPadding + sourceX;
-      row[outputX >> 3] |= 0x80 >> (outputX & 7);
-    }
-    rows.push(Array.from(
-      row,
-      (byte) => byte.toString(16).padStart(2, '0').toUpperCase(),
-    ).join(''));
-  }
-
-  return `GW${x},${y},${bytesPerRow},${height},${rows.join('')}\r\n`;
+  return {
+    x,
+    y,
+    width,
+    height,
+    leftPadding: paddedWidth - width,
+  };
 }
 
 async function captureBitmap(element, width, height, preserveQuietZone = false) {
@@ -280,23 +267,40 @@ async function captureLabelGraphics(label, labelElements) {
   };
 }
 
-function labelGraphicCommands(graphics, columnX) {
-  const { y } = PRN4_LAYOUT;
-  return [
-    bitmapToEplGraphicCommand(graphics.storeFirst, columnX, y.storeFirst),
-    bitmapToEplGraphicCommand(graphics.product, columnX - 10, y.product),
-    bitmapToEplGraphicCommand(graphics.price, columnX - 15, y.price),
-    bitmapToEplGraphicCommand(
-      graphics.qr,
-      columnX - PRN4_LAYOUT.qrCenterOffsetDots,
-      y.qr,
-    ),
-    bitmapToEplGraphicCommand(graphics.mrp, columnX - 48, y.mrp),
-    bitmapToEplGraphicCommand(graphics.storeSecond, columnX - 2, y.storeSecond),
-  ].join('');
+function drawBitmap(row, bitmap, anchorX, anchorY) {
+  const position = bitmapPosition(bitmap, anchorX, anchorY);
+  for (let outputY = 0; outputY < position.height; outputY += 1) {
+    const sourceY = position.height - outputY - 1;
+    for (let sourceX = 0; sourceX < position.width; sourceX += 1) {
+      const rotatedSourceX = position.width - sourceX - 1;
+      const sourceOffset = (sourceY * position.width + rotatedSourceX) * 4;
+      if (!hasInk(bitmap.data, sourceOffset)) continue;
+
+      const destinationX = position.x + position.leftPadding + sourceX;
+      const destinationY = position.y + outputY;
+      const destinationOffset =
+        (destinationY * PRN4_LAYOUT.printWidthDots + destinationX) * 4;
+      row.data[destinationOffset] = 0;
+      row.data[destinationOffset + 1] = 0;
+      row.data[destinationOffset + 2] = 0;
+      row.data[destinationOffset + 3] = 255;
+    }
+  }
 }
 
-export function buildPrn4EplRow(columnGraphics) {
+function labelGraphics(graphics, columnX) {
+  const { y } = PRN4_LAYOUT;
+  return [
+    [graphics.storeFirst, columnX, y.storeFirst],
+    [graphics.product, columnX - 10, y.product],
+    [graphics.price, columnX - 15, y.price],
+    [graphics.qr, columnX - PRN4_LAYOUT.qrCenterOffsetDots, y.qr],
+    [graphics.mrp, columnX - 47, y.mrp],
+    [graphics.storeSecond, columnX - 2, y.storeSecond],
+  ];
+}
+
+export function composePrn4BitmapRow(columnGraphics) {
   if (
     !Array.isArray(columnGraphics) ||
     columnGraphics.length < 1 ||
@@ -305,17 +309,46 @@ export function buildPrn4EplRow(columnGraphics) {
     throw new Error('A PRN4 row must contain between one and four label graphics.');
   }
 
-  let commands = PRN4_HEADER;
+  const row = {
+    width: PRN4_LAYOUT.printWidthDots,
+    height: PRN4_LAYOUT.labelHeightDots,
+    data: new Uint8ClampedArray(
+      PRN4_LAYOUT.printWidthDots * PRN4_LAYOUT.labelHeightDots * 4,
+    ),
+  };
   columnGraphics.forEach((graphics, column) => {
-    commands += labelGraphicCommands(graphics, PRN4_LAYOUT.columns[column]);
+    labelGraphics(graphics, PRN4_LAYOUT.columns[column]).forEach(
+      ([bitmap, anchorX, anchorY]) => drawBitmap(row, bitmap, anchorX, anchorY),
+    );
   });
-  commands += 'P1\r\n';
-  if (commands.length > MAX_EPL_ROW_LENGTH) {
+
+  return row;
+}
+
+function encodeBitmapRow(bitmap) {
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext('2d');
+  if (!context) {
+    throw new Error('The browser could not encode the PRN4 label row.');
+  }
+  const image = context.createImageData(bitmap.width, bitmap.height);
+  image.data.set(bitmap.data);
+  context.putImageData(image, 0, 0);
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const separator = dataUrl.indexOf(',');
+  if (!dataUrl.startsWith('data:image/png;base64,') || separator < 0) {
+    throw new Error('The browser could not encode the PRN4 label row as PNG.');
+  }
+  const imageBase64 = dataUrl.slice(separator + 1);
+  if (!imageBase64 || imageBase64.length > MAX_IMAGE_ROW_LENGTH) {
     throw new Error(
-      'This PRN4 row is too large for the configured QZ signing limit. Shorten the label text and try again.',
+      `The PRN4 row image is ${imageBase64.length.toLocaleString()} base64 characters; the maximum is ${MAX_IMAGE_ROW_LENGTH.toLocaleString()}.`,
     );
   }
-  return { commands, labels: columnGraphics.length };
+  return imageBase64;
 }
 
 export async function renderPrn4EplRows(labels, labelElements) {
@@ -340,7 +373,10 @@ export async function renderPrn4EplRows(labels, labelElements) {
       columnGraphics.push(graphics);
     }
 
-    rows.push(buildPrn4EplRow(columnGraphics));
+    rows.push({
+      imageBase64: encodeBitmapRow(composePrn4BitmapRow(columnGraphics)),
+      labels: columnGraphics.length,
+    });
   }
 
   return rows;

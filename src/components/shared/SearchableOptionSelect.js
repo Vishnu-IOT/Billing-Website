@@ -8,6 +8,9 @@ export default function SearchableOptionSelect({
   placeholder,
   searchPlaceholder,
   emptyMessage,
+  ariaLabel,
+  disabled = false,
+  style = {},
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -119,8 +122,10 @@ export default function SearchableOptionSelect({
         ref={triggerRef}
         type="button"
         className="form-select"
+        aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => setOpen((isOpen) => !isOpen)}
         onKeyDown={handleKeyDown}
         style={{
@@ -129,6 +134,7 @@ export default function SearchableOptionSelect({
           alignItems: 'center',
           textAlign: 'left',
           cursor: 'pointer',
+          ...style,
         }}
       >
         <span>{selected?.label || placeholder}</span>

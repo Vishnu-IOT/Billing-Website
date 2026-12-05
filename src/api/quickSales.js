@@ -40,13 +40,13 @@ export async function fetchQuickSaleAliasAuditAPI(aliasId) {
   }
 }
 
-export async function fetchQuickSaleProductBatchesAPI(aliasId, productId) {
+export async function fetchQuickSaleProductBatchesAPI(aliasId, productId, warehouseId) {
   try {
     const response = await axios.get(
       `${BASE_URL}/quick-sales/aliases/${aliasId}/batches`,
       {
         ...getAuthHeaders(),
-        params: { productId },
+        params: { productId, ...(warehouseId ? { warehouseId } : {}) },
       },
     );
     return response.data?.data || [];
@@ -70,8 +70,12 @@ async function updateQuickSaleAlias(aliasId, action, payload, method = 'patch') 
 export const verifyQuickSaleGstAPI = (aliasId, payload) =>
   updateQuickSaleAlias(aliasId, 'verify-gst', payload);
 
-export const mapQuickSaleAliasAPI = (aliasId, productId, batchId) =>
-  updateQuickSaleAlias(aliasId, 'mapping', { productId, batchId });
+export const mapQuickSaleAliasAPI = (aliasId, productId, batchId, warehouseId) =>
+  updateQuickSaleAlias(aliasId, 'mapping', {
+    productId,
+    batchId,
+    ...(warehouseId ? { warehouseId } : {}),
+  });
 
 export const reviewQuickSaleAliasAPI = (aliasId) =>
   updateQuickSaleAlias(aliasId, 'review', {});

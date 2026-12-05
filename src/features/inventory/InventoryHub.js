@@ -1,20 +1,52 @@
 /* ===== INVENTORY HUB — Multi-Warehouse, Stock Transfers & Stock Ledger ===== */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import useInventoryStore from "../../store/inventoryStore";
 import useAppStore from "../../store/appStore";
-import { formatCurrency } from "../../utils/currency";
+import useAuthStore from "../../store/authStore";
 import { useToast } from "../../hooks/useToast";
 import { useInfiniteScroll } from "../../hooks/useInfiniteScroll";
+import { hasPermission } from "../../utils/permissions";
 import "../../styles/components.css";
 import { ToastContainer } from "../../components/ui";
 import { formatQuantity, getProductBaseUnit } from "../../utils/quantityUnits";
+import WarehouseStockPanel from "./WarehouseStockPanel";
+import StockAdjustmentPanel from "./StockAdjustmentPanel";
+import ProductionManagement from "./ProductionManagement";
+import InventoryTableToolbar, { inventoryFilterControlStyle } from "./InventoryTableToolbar";
 
 export default function InventoryHub() {
   const toast = useToast();
   const products = useAppStore((s) => s.products);
+  const user = useAuthStore((s) => s.user);
 
   const warehouses = useInventoryStore((s) => s.warehouses);
   const stockLedger = useInventoryStore((s) => s.stockLedger);
+  const transfers = useInventoryStore((s) => s.transfers);
+  const loadingWarehouses = useInventoryStore((s) => s.loadingWarehouses);
+
+  const [warehouseSearch, setWarehouseSearch] = useState("");
+  const [warehouseStatus, setWarehouseStatus] = useState("");
+  const [transferFilters, setTransferFilters] = useState({
+    search: "",
+    status: "",
+    fromWarehouseId: "",
+    toWarehouseId: "",
+  });
+  const [ledgerSearch, setLedgerSearch] = useState("");
+  const [ledgerMovementType, setLedgerMovementType] = useState("");
+  const filteredLedger = useMemo(() => stockLedger.filter((movement) => {
+    if (ledgerMovementType && movement.movementType !== ledgerMovementType) return false;
+    const query = ledgerSearch.trim().toLowerCase();
+    if (!query) return true;
+    return [
+      movement.Product?.name,
+      movement.Product?.sku,
+      movement.Warehouse?.name,
+      movement.movementType,
+      movement.referenceType,
+      movement.referenceId,
+    ].some((value) => String(value || "").toLowerCase().includes(query));
+  }), [stockLedger, ledgerMovementType, ledgerSearch]);
   const {
     visible: visibleLedger,
     hasMore: hasMoreLedger,
@@ -22,10 +54,8 @@ export default function InventoryHub() {
     containerRef: ledgerContainerRef,
     total: ledgerTotal,
     shown: ledgerShown,
-  } = useInfiniteScroll(stockLedger, 30);
+  } = useInfiniteScroll(filteredLedger, 30);
   const reorderAlerts = useInventoryStore((s) => s.reorderAlerts);
-  const transfers = useInventoryStore((s) => s.transfers);
-  const loadingWarehouses = useInventoryStore((s) => s.loadingWarehouses);
 
   const loadWarehouses = useInventoryStore((s) => s.loadWarehouses);
   const addWarehouse = useInventoryStore((s) => s.addWarehouse);
@@ -60,10 +90,36 @@ export default function InventoryHub() {
     productId: "",
     warehouseId: "",
   });
+  const filteredWarehouses = useMemo(() => {
+    const query = warehouseSearch.trim().toLowerCase();
+    return warehouses.filter((warehouse) => {
+      if (warehouseStatus === "active" && !warehouse.isActive) return false;
+      if (warehouseStatus === "inactive" && warehouse.isActive) return false;
+      if (!query) return true;
+      return [warehouse.name, warehouse.code, warehouse.address, warehouse.phone]
+        .some((value) => String(value || "").toLowerCase().includes(query));
+    });
+  }, [warehouses, warehouseSearch, warehouseStatus]);
+  const filteredTransfers = useMemo(() => {
+    const query = transferFilters.search.trim().toLowerCase();
+    return transfers.filter((transfer) => {
+      if (transferFilters.status && transfer.status !== transferFilters.status) return false;
+      if (transferFilters.fromWarehouseId && String(transfer.fromWarehouseId) !== transferFilters.fromWarehouseId) return false;
+      if (transferFilters.toWarehouseId && String(transfer.toWarehouseId) !== transferFilters.toWarehouseId) return false;
+      if (!query) return true;
+      return [
+        transfer.transferNumber,
+        transfer.status,
+        transfer.FromWarehouse?.name,
+        transfer.ToWarehouse?.name,
+        transfer.notes,
+      ].some((value) => String(value || "").toLowerCase().includes(query));
+    });
+  }, [transfers, transferFilters]);
 
   useEffect(() => {
     loadWarehouses();
-    loadStockLedger();
+    loadStockLedger({ limit: 2000 });
     loadReorderAlerts();
     loadTransfers();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -184,7 +240,15 @@ export default function InventoryHub() {
     loadStockLedger({
       productId: ledgerFilter.productId || undefined,
       warehouseId: ledgerFilter.warehouseId || undefined,
+      limit: 2000,
     });
+  };
+
+  const resetLedgerFilters = () => {
+    setLedgerFilter({ productId: "", warehouseId: "" });
+    setLedgerMovementType("");
+    setLedgerSearch("");
+    loadStockLedger({ limit: 2000 });
   };
 
   return (
@@ -331,10 +395,15 @@ export default function InventoryHub() {
       >
         {[
           { key: "warehouses", label: `🏬 Warehouses (${warehouses.length})` },
+          { key: "warehouseStock", label: "📦 Warehouse Stock" },
           {
             key: "transfers",
             label: `🔄 Stock Transfers (${transfers.length})`,
           },
+          ...(hasPermission(user, "inventory.production.view")
+            ? [{ key: "production", label: "🏭 Production" }]
+            : []),
+          { key: "adjustments", label: "🛠 Stock Adjustments" },
           { key: "ledger", label: `📜 Stock Movement Ledger` },
         ].map((tab) => (
           <button
@@ -361,7 +430,36 @@ export default function InventoryHub() {
       </div>
 
       {/* ═══ TAB 1: WAREHOUSES ═══ */}
+      {activeTab === "warehouseStock" && <WarehouseStockPanel />}
+      {activeTab === "adjustments" && <StockAdjustmentPanel />}
+      {activeTab === "production" && hasPermission(user, "inventory.production.view") && (
+        <ProductionManagement products={products} warehouses={warehouses} />
+      )}
+
       {activeTab === "warehouses" && (
+        <div style={{ display: "grid", gap: 16 }}>
+        <InventoryTableToolbar
+          search={warehouseSearch}
+          onSearchChange={setWarehouseSearch}
+          searchPlaceholder="Search warehouses by name, code, address"
+          resultCount={filteredWarehouses.length}
+          totalCount={warehouses.length}
+          onReset={() => {
+            setWarehouseSearch("");
+            setWarehouseStatus("");
+          }}
+        >
+          <select
+            value={warehouseStatus}
+            onChange={(event) => setWarehouseStatus(event.target.value)}
+            aria-label="Filter warehouses by status"
+            style={{ ...inventoryFilterControlStyle, flex: "0 1 170px" }}
+          >
+            <option value="">All statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </InventoryTableToolbar>
         <div
           style={{
             display: "grid",
@@ -374,7 +472,7 @@ export default function InventoryHub() {
               Loading warehouses...
             </div>
           ) : (
-            warehouses.map((wh) => (
+            filteredWarehouses.map((wh) => (
               <div
                 key={wh.id}
                 style={{
@@ -497,11 +595,55 @@ export default function InventoryHub() {
               </div>
             ))
           )}
+          {!loadingWarehouses && filteredWarehouses.length === 0 && (
+            <div style={{ gridColumn: "1 / -1", padding: 32, textAlign: "center", color: "#64748b", background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14 }}>
+              No warehouses match these filters.
+            </div>
+          )}
+        </div>
         </div>
       )}
 
       {/* ═══ TAB 2: STOCK TRANSFERS ═══ */}
       {activeTab === "transfers" && (
+        <div style={{ display: "grid", gap: 14 }}>
+        <InventoryTableToolbar
+          search={transferFilters.search}
+          onSearchChange={(search) => setTransferFilters((current) => ({ ...current, search }))}
+          searchPlaceholder="Search transfer number or warehouse"
+          resultCount={filteredTransfers.length}
+          totalCount={transfers.length}
+          onReset={() => setTransferFilters({ search: "", status: "", fromWarehouseId: "", toWarehouseId: "" })}
+        >
+          <select
+            value={transferFilters.status}
+            onChange={(event) => setTransferFilters((current) => ({ ...current, status: event.target.value }))}
+            aria-label="Filter transfers by status"
+            style={{ ...inventoryFilterControlStyle, flex: "0 1 150px" }}
+          >
+            <option value="">All statuses</option>
+            <option value="DISPATCHED">Dispatched</option>
+            <option value="RECEIVED">Received</option>
+          </select>
+          <select
+            value={transferFilters.fromWarehouseId}
+            onChange={(event) => setTransferFilters((current) => ({ ...current, fromWarehouseId: event.target.value }))}
+            aria-label="Filter transfers by source warehouse"
+            style={{ ...inventoryFilterControlStyle, flex: "0 1 180px" }}
+          >
+            <option value="">All source warehouses</option>
+            {warehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
+          </select>
+          <select
+            value={transferFilters.toWarehouseId}
+            onChange={(event) => setTransferFilters((current) => ({ ...current, toWarehouseId: event.target.value }))}
+            aria-label="Filter transfers by destination warehouse"
+            style={{ ...inventoryFilterControlStyle, flex: "0 1 180px" }}
+          >
+            <option value="">All destination warehouses</option>
+            {warehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
+          </select>
+        </InventoryTableToolbar>
         <div
           style={{
             background: "#fff",
@@ -541,7 +683,7 @@ export default function InventoryHub() {
               </tr>
             </thead>
             <tbody>
-              {transfers.length === 0 ? (
+              {filteredTransfers.length === 0 ? (
                 <tr>
                   <td
                     colSpan={7}
@@ -551,11 +693,11 @@ export default function InventoryHub() {
                       color: "#94a3b8",
                     }}
                   >
-                    No stock transfers found
+                    No transfers match these filters
                   </td>
                 </tr>
               ) : (
-                transfers.map((t) => (
+                filteredTransfers.map((t) => (
                   <tr key={t.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                     <td
                       style={{
@@ -633,23 +775,20 @@ export default function InventoryHub() {
             </tbody>
           </table>
         </div>
+        </div>
       )}
 
       {/* ═══ TAB 3: STOCK LEDGER ═══ */}
       {activeTab === "ledger" && (
-        <div>
+        <div style={{ display: "grid", gap: 14 }}>
           {/* Filters */}
-          <div
-            style={{
-              display: "flex",
-              gap: 12,
-              marginBottom: 20,
-              background: "#fff",
-              padding: 16,
-              borderRadius: 12,
-              border: "1px solid #e2e8f0",
-              alignItems: "center",
-            }}
+          <InventoryTableToolbar
+            search={ledgerSearch}
+            onSearchChange={setLedgerSearch}
+            searchPlaceholder="Search product, warehouse, movement, or reference"
+            resultCount={ledgerTotal}
+            totalCount={stockLedger.length}
+            onReset={resetLedgerFilters}
           >
             <select
               value={ledgerFilter.warehouseId}
@@ -660,10 +799,8 @@ export default function InventoryHub() {
                 })
               }
               style={{
-                padding: "8px 12px",
-                borderRadius: 8,
-                border: "1px solid #cbd5e1",
-                fontSize: 13,
+                ...inventoryFilterControlStyle,
+                flex: "0 1 190px",
               }}
             >
               <option value="">All Warehouses</option>
@@ -679,10 +816,8 @@ export default function InventoryHub() {
                 setLedgerFilter({ ...ledgerFilter, productId: e.target.value })
               }
               style={{
-                padding: "8px 12px",
-                borderRadius: 8,
-                border: "1px solid #cbd5e1",
-                fontSize: 13,
+                ...inventoryFilterControlStyle,
+                flex: "0 1 190px",
               }}
             >
               <option value="">All Products</option>
@@ -705,9 +840,20 @@ export default function InventoryHub() {
                 cursor: "pointer",
               }}
             >
-              🔍 Filter Audit Logs
+              Apply filters
             </button>
-          </div>
+            <select
+              value={ledgerMovementType}
+              onChange={(event) => setLedgerMovementType(event.target.value)}
+              aria-label="Filter ledger by movement type"
+              style={{ ...inventoryFilterControlStyle, flex: "0 1 190px" }}
+            >
+              <option value="">All movement types</option>
+              {["PURCHASE", "SALE", "RETURN", "PURCHASE_RETURN", "ADJUSTMENT", "TRANSFER_IN", "TRANSFER_OUT", "PRODUCTION_CONSUME", "PRODUCTION_OUTPUT"].map((type) => (
+                <option key={type} value={type}>{type.replace(/_/g, " ")}</option>
+              ))}
+            </select>
+          </InventoryTableToolbar>
 
           <div
             ref={ledgerContainerRef}
