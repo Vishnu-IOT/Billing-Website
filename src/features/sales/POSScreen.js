@@ -1002,9 +1002,7 @@ export default function POSScreen({
 
   useEffect(() => {
     loadHoldCarts();
-    // Load held carts once when POS mounts; their behavior is independent of shifts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [billingUser?.id, billingUser?.role, loadHoldCarts]);
 
   // Close dropdown on outside click
   useEffect(() => {

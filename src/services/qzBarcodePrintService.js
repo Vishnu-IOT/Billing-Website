@@ -1,15 +1,17 @@
 import qz from 'qz-tray';
 import { axios, BASE_URL, getAuthHeaders } from '../api/client';
-import { PRN4_HEADER, PRN4_LAYOUT } from '../utils/prn4Epl';
+import {
+  MAX_PRN4_IMAGE_BASE64_LENGTH,
+  PRN4_HEADER,
+  PRN4_LAYOUT,
+} from '../utils/prn4Epl';
 
 const BARCODE_PRINTER_STORAGE_KEY = 'billflow-barcode-qz-printer';
-const MAX_SIGNED_IMAGE_LENGTH = 17000;
 const TSPL_TEST_COMMANDS = [
   'SIZE 25 mm, 25 mm\n',
   'GAP 3 mm, 0 mm\n',
   'CLS\n',
-  'TEXT 20,20,"3",0,1,1,"TEST ITEM"\n',
-  'BARCODE 20,60,"128",50,1,0,2,2,"12345678"\n',
+  'TEXT 20,20,"2",0,1,1,"QZ TEST"\n',
   'PRINT 1,1\n',
 ].join('');
 
@@ -134,7 +136,7 @@ function isValidPrn4Image(imageBase64) {
   return (
     typeof imageBase64 === 'string' &&
     imageBase64.length > 0 &&
-    imageBase64.length <= MAX_SIGNED_IMAGE_LENGTH &&
+    imageBase64.length <= MAX_PRN4_IMAGE_BASE64_LENGTH &&
     /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(imageBase64)
   );
 }
@@ -169,7 +171,7 @@ export async function printBarcodeLabels({ imageBase64, labels, printerName }) {
         language: 'EPL',
         x: 0,
         y: 0,
-        quantization: 'alpha',
+        quantization: 'luma',
       },
     },
     'P1\r\n',

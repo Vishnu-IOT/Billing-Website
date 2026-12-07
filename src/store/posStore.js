@@ -152,7 +152,7 @@ const usePosStore = create((set, get) => ({
 
   // Hold Carts Management
   loadHoldCarts: async () => {
-    set({ loadingHold: true });
+    set({ holdCarts: [], loadingHold: true });
     try {
       const carts = await fetchHoldCartsAPI();
       set({ holdCarts: carts, loadingHold: false });

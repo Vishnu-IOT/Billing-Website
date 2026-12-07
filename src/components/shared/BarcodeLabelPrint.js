@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { QRCodeCanvas } from 'qrcode.react';
+import { QRCodeSVG } from 'qrcode.react';
 import { ensureProductBarcodeAPI } from '../../api/products';
 import {
   connectQZ,
@@ -22,6 +22,7 @@ const MAX_COPIES_PER_PRODUCT = 100;
 const MAX_PRODUCTS_PER_JOB = 100;
 const MAX_LABELS_PER_JOB = 2000;
 const LABELS_PER_ROW = PRN4_LAYOUT.columns.length;
+const SHOW_PNG_DEBUG_TOOLS = process.env.NODE_ENV !== 'production';
 const dotsToMm = (dots) => Number((dots * 25.4 / PRN4_LAYOUT.dpi).toFixed(4));
 const LABEL_WIDTH_MM = dotsToMm(PRN4_LAYOUT.labelWidthDots);
 const LABEL_HEIGHT_MM = dotsToMm(PRN4_LAYOUT.labelHeightDots);
@@ -338,6 +339,31 @@ const LABEL_PREVIEW_STYLES = `
     background: var(--bg);
     scrollbar-gutter: stable;
   }
+  .barcode-label-print__debug {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+  }
+  .barcode-label-print__debug-row {
+    width: 100%;
+    max-width: 800px;
+    border: 1px solid var(--border);
+    background: #fff;
+  }
+  .barcode-label-print__debug-row img {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  .barcode-label-print__debug-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
   .barcode-label-print__sheets {
     display: grid;
     width: max-content;
@@ -389,6 +415,8 @@ const LABEL_PREVIEW_STYLES = `
     height: ${LABEL_HEIGHT_MM}mm;
     overflow: hidden;
     padding: 0;
+    border: none;
+    border-radius: 0;
     background: #fff;
     color: #000;
     font-family: Arial, Helvetica, sans-serif;
@@ -405,14 +433,14 @@ const LABEL_PREVIEW_STYLES = `
   }
   .barcode-label__store-first,
   .barcode-label__store-second {
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 176)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.textRightMarginDots)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.height)}mm;
     color: #000;
     font-family: Georgia, 'Times New Roman', serif;
-    font-size: 4.6pt;
-    font-weight: 700;
-    line-height: 1;
+    font-size: 5.5pt;
+    font-weight: 500;
+    line-height: 0.9;
     text-align: center;
     text-transform: uppercase;
     white-space: nowrap;
@@ -422,62 +450,66 @@ const LABEL_PREVIEW_STYLES = `
   }
   .barcode-label__store-second {
     top: ${dotsToMm(PRN4_LAYOUT.y.storeSecond)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 175)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.textRightMarginDots)}mm;
   }
   .barcode-label__product {
     top: ${dotsToMm(PRN4_LAYOUT.y.product)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 167)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.textRightMarginDots)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.product.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.product.height)}mm;
     color: #000;
     font-family: "Arial Black", Arial, Helvetica, sans-serif;
-    font-size: 5.3pt;
+    font-size: 5pt;
     font-weight: 900;
-    line-height: 1;
-    text-align: right;
+    line-height: 0.95;
+    text-align: center;
     text-transform: uppercase;
     white-space: nowrap;
   }
   .barcode-label__qr {
-    top: ${dotsToMm(PRN4_LAYOUT.y.qr)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.qrCenterRightMarginDots)}mm;
+    top: ${dotsToMm(PRN4_LAYOUT.qr.y)}mm;
+    right: ${dotsToMm(
+      PRN4_LAYOUT.labelWidthDots -
+        PRN4_LAYOUT.qr.x -
+        PRN4_LAYOUT.qrSizeDots,
+    )}mm;
     width: ${dotsToMm(PRN4_LAYOUT.qrSizeDots)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.qrSizeDots)}mm;
-    background: #fff;
+    background: transparent;
   }
-  .barcode-label__qr canvas {
+  .barcode-label__qr svg {
     display: block;
     width: 100%;
     height: 100%;
   }
   .barcode-label__mrp {
     top: ${dotsToMm(PRN4_LAYOUT.y.mrp)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 129)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.textRightMarginDots)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.mrp.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.mrp.height)}mm;
     color: #000;
     font-family: Arial, Helvetica, sans-serif;
-    font-size: 4.2pt;
-    line-height: 1;
-    text-align: right;
+    font-size: 4.5pt;
+    line-height: 0.95;
+    text-align: center;
     white-space: nowrap;
   }
   .barcode-label__mrp-value {
     text-decoration-line: line-through;
     text-decoration-color: #000;
-    text-decoration-thickness: 0.35px;
+    text-decoration-thickness: 0.25px;
   }
   .barcode-label__selling-price {
     top: ${dotsToMm(PRN4_LAYOUT.y.price)}mm;
-    right: ${dotsToMm(PRN4_LAYOUT.labelWidthDots - 162)}mm;
+    right: ${dotsToMm(PRN4_LAYOUT.textRightMarginDots)}mm;
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.price.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.price.height)}mm;
     color: #000;
     font-family: "Arial Black", Arial, Helvetica, sans-serif;
-    font-size: 6.4pt;
+    font-size: 6pt;
     font-weight: 900;
-    line-height: 1;
-    text-align: right;
+    line-height: 0.95;
+    text-align: center;
     white-space: nowrap;
   }
   @media (max-width: 680px) {
@@ -540,6 +572,21 @@ function getStoreNameLines(storeName) {
   return [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
 }
 
+export function fitBarcodeLabelText(element, baseFontSize, minFontSize) {
+  if (!element) return null;
+  element.style.fontSize = `${baseFontSize}pt`;
+  const availableWidth = element.clientWidth;
+  const contentWidth = element.scrollWidth;
+  if (!availableWidth || contentWidth <= availableWidth) return baseFontSize;
+
+  const fittedSize = Math.max(
+    minFontSize,
+    baseFontSize * availableWidth / contentWidth,
+  );
+  element.style.fontSize = `${fittedSize.toFixed(2)}pt`;
+  return fittedSize;
+}
+
 export default function BarcodeLabelPrint({
   product,
   products: productsProp,
@@ -584,6 +631,9 @@ export default function BarcodeLabelPrint({
   const [tsplTestError, setTsplTestError] = useState('');
   const [tsplTestStatus, setTsplTestStatus] = useState('');
   const [printingTsplTest, setPrintingTsplTest] = useState(false);
+  const [debugRowBase64, setDebugRowBase64] = useState('');
+  const [debugPngError, setDebugPngError] = useState('');
+  const [generatingDebugPng, setGeneratingDebugPng] = useState(false);
   const [calibrationPrinted, setCalibrationPrinted] = useState(false);
   const [calibrationConfirmed, setCalibrationConfirmed] = useState(false);
   const labelRefs = useRef(new Map());
@@ -782,6 +832,37 @@ export default function BarcodeLabelPrint({
     }
   }
 
+  async function handlePreviewPng() {
+    if (preparedProducts.length < LABELS_PER_ROW) {
+      setDebugPngError('Select at least four products to create a calibration PNG row.');
+      return;
+    }
+
+    setDebugPngError('');
+    setDebugRowBase64('');
+    setGeneratingDebugPng(true);
+    try {
+      const calibrationLabels = preparedProducts.slice(0, LABELS_PER_ROW).map((item) => ({
+        product: item,
+        productId: productIdOf(item),
+      }));
+      const rows = await renderPrn4EplRows(
+        calibrationLabels,
+        labelRefs.current,
+      );
+      if (!rows[0]?.imageBase64 || rows[0].labels !== LABELS_PER_ROW) {
+        throw new Error('The calibration PNG row could not be generated.');
+      }
+      setDebugRowBase64(rows[0].imageBase64);
+    } catch (previewError) {
+      setDebugPngError(
+        previewError.message || 'Could not generate the calibration PNG row.',
+      );
+    } finally {
+      setGeneratingDebugPng(false);
+    }
+  }
+
   async function handlePrint(calibrationOnly = false) {
     if (printing || !printLabels.length) return;
     if (calibrationOnly && preparedProducts.length < LABELS_PER_ROW) {
@@ -808,10 +889,7 @@ export default function BarcodeLabelPrint({
     let acceptedLabels = 0;
 
     try {
-      const rows = await renderPrn4EplRows(
-        labelsToPrint,
-        labelRefs.current,
-      );
+      const rows = await renderPrn4EplRows(labelsToPrint, labelRefs.current);
       for (const row of rows) {
         const result = await printBarcodeLabels({
           imageBase64: row.imageBase64,
@@ -1002,7 +1080,7 @@ export default function BarcodeLabelPrint({
           <div>
             <span className="barcode-label-print__eyebrow">TSPL test</span>
             <h3 className="barcode-label-print__section-title">Printer test label preview</h3>
-            <p>25 × 25 mm · TEST ITEM · Code 128: 12345678</p>
+            <p>25 × 25 mm · text-only QZ connection test</p>
           </div>
           <Button
             variant="secondary"
@@ -1015,14 +1093,14 @@ export default function BarcodeLabelPrint({
               !barcodePrinters.includes(selectedPrinter)
             }
           >
-            Print TSPL test label
+            Print text-only test label
           </Button>
         </div>
         <div className="barcode-label-print__section-body">
           <p className="barcode-label-print__note">
-            This test uses TSPL on the selected QZ Tray printer. The product-label
-            preview below is rendered as PRN4/EPL; printing actual labels still uses
-            the existing four-column EPL job.
+            This TSPL test checks QZ submission only and prints no barcode. Product
+            labels use the saved product barcode as a QR code in the four-column
+            PRN4/EPL job below.
           </p>
           {tsplTestError && (
             <div role="alert" className="barcode-label-print__message barcode-label-print__error">
@@ -1184,32 +1262,51 @@ export default function BarcodeLabelPrint({
                       }
                     }}
                   >
-                    <span className="barcode-label__store-first">
+                    <span
+                      className="barcode-label__store-first"
+                      ref={(element) => fitBarcodeLabelText(element, 5.5, 4.5)}
+                    >
                       {storeNameLines[0]}
                     </span>
-                    <span className="barcode-label__store-second">
+                    <span
+                      className="barcode-label__store-second"
+                      ref={(element) => fitBarcodeLabelText(element, 5.5, 4.5)}
+                    >
                       {storeNameLines[1]}
                     </span>
-                    <div className="barcode-label__product">{item.name}</div>
+                    <div
+                      className="barcode-label__product"
+                      ref={(element) => fitBarcodeLabelText(element, 5, 4)}
+                    >
+                      {item.name}
+                    </div>
                     <div
                       className="barcode-label__qr"
                       role="img"
                       aria-label={`QR code ${barcode} for ${item.name}`}
                     >
-                      <QRCodeCanvas
+                      <QRCodeSVG
                         value={barcode}
                         size={PRN4_LAYOUT.qrSizeDots}
                         level="L"
+                        bgColor="transparent"
                         includeMargin
+                        shapeRendering="crispEdges"
                       />
                     </div>
-                    <div className="barcode-label__mrp">
+                    <div
+                      className="barcode-label__mrp"
+                      ref={(element) => fitBarcodeLabelText(element, 4.5, 4)}
+                    >
                       MRP:{' '}
                       <span className="barcode-label__mrp-value">
                         {mrp === null || mrp === undefined ? '—' : `${formatCurrency(mrp)}/-`}
                       </span>
                     </div>
-                    <div className="barcode-label__selling-price">
+                    <div
+                      className="barcode-label__selling-price"
+                      ref={(element) => fitBarcodeLabelText(element, 6, 4.5)}
+                    >
                       RS : {discountedSellingPrice === null
                         ? '—'
                         : `${formatCurrency(discountedSellingPrice)}/-`}
@@ -1223,6 +1320,57 @@ export default function BarcodeLabelPrint({
           </div>
         </div>
       </section>
+
+      {SHOW_PNG_DEBUG_TOOLS && (
+        <section
+          aria-label="Development PNG diagnostics"
+          className="barcode-label-print__section"
+        >
+          <div className="barcode-label-print__section-heading">
+            <div>
+              <span className="barcode-label-print__eyebrow">Development only</span>
+              <h3 className="barcode-label-print__section-title">Final PNG diagnostics</h3>
+              <p>Generate the exact 800 × 200-dot calibration row before printing.</p>
+            </div>
+          </div>
+          <div className="barcode-label-print__section-body">
+            <div className="barcode-label-print__debug-actions">
+              <Button
+                variant="secondary"
+                onClick={handlePreviewPng}
+                loading={generatingDebugPng}
+                disabled={loading || preparedProducts.length < LABELS_PER_ROW}
+              >
+                Generate calibration PNG preview
+              </Button>
+              {debugRowBase64 && (
+                <a
+                  download="prn4-calibration-row.png"
+                  href={`data:image/png;base64,${debugRowBase64}`}
+                  className="btn btn--secondary"
+                >
+                  Download PNG
+                </a>
+              )}
+            </div>
+            {debugPngError && (
+              <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+                {debugPngError}
+              </div>
+            )}
+            {debugRowBase64 && (
+              <div className="barcode-label-print__debug-row">
+                <img
+                  alt="Final PRN4 calibration PNG, 800 by 200 printer dots, without label borders"
+                  src={`data:image/png;base64,${debugRowBase64}`}
+                  width="800"
+                  height="200"
+                />
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       <div className="barcode-label-print__actions">
         <p className="barcode-label-print__action-note">

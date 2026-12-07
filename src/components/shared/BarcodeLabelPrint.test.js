@@ -12,18 +12,18 @@ import {
   selectBarcodePrinter,
 } from '../../services/qzBarcodePrintService';
 import { renderPrn4EplRows } from '../../utils/prn4Epl';
-import BarcodeLabelPrint from './BarcodeLabelPrint';
+import BarcodeLabelPrint, { fitBarcodeLabelText } from './BarcodeLabelPrint';
 
 jest.mock('qrcode.react', () => {
   const React = require('react');
   return {
-    QRCodeCanvas: ({ size }) => React.createElement('canvas', {
+    QRCodeSVG: ({ size, value, shapeRendering, bgColor, includeMargin }) => React.createElement('svg', {
       width: size,
       height: size,
-    }),
-    QRCodeSVG: ({ size }) => React.createElement('svg', {
-      width: size,
-      height: size,
+      'data-value': value,
+      'data-bg-color': bgColor,
+      'data-include-margin': String(includeMargin),
+      shapeRendering,
     }),
   };
 });
@@ -44,34 +44,13 @@ jest.mock('../../services/qzBarcodePrintService', () => ({
   selectBarcodePrinter: jest.fn(),
 }));
 
-jest.mock('../../utils/prn4Epl', () => ({
-  PRN4_LAYOUT: {
-    dpi: 203,
-    printWidthDots: 800,
-    labelWidthDots: 200,
-    labelHeightDots: 200,
-    verticalGapDots: 25,
-    columns: [776, 576, 376, 176],
-    qrSizeDots: 86,
-    qrCenterOffsetDots: 34,
-    qrCenterRightMarginDots: 57,
-    textBoxes: {
-      store: { width: 150, height: 14 },
-      product: { width: 158, height: 18 },
-      mrp: { width: 134, height: 14 },
-      price: { width: 158, height: 22 },
-    },
-    y: {
-      storeFirst: 3,
-      storeSecond: 22,
-      product: 39,
-      qr: 57,
-      mrp: 148,
-      price: 170,
-    },
-  },
-  renderPrn4EplRows: jest.fn(),
-}));
+jest.mock('../../utils/prn4Epl', () => {
+  const actualModule = jest.requireActual('../../utils/prn4Epl');
+  return {
+    ...actualModule,
+    renderPrn4EplRows: jest.fn(),
+  };
+});
 
 describe('BarcodeLabelPrint', () => {
   beforeEach(() => {
@@ -139,9 +118,26 @@ describe('BarcodeLabelPrint', () => {
     expect(container.querySelectorAll('.barcode-label:not(.barcode-label--empty)')).toHaveLength(2);
     expect(container.querySelector('[aria-label="QR code 00123456789012 for Sugar 1kg"]'))
       .toBeInTheDocument();
-    expect(container.querySelector('.barcode-label__qr canvas')).toHaveAttribute('width', '86');
-    expect(container.querySelector('.barcode-label__qr canvas')).toHaveAttribute('height', '86');
-    expect(container.querySelector('.barcode-label__qr svg')).not.toBeInTheDocument();
+    expect(container.querySelector('.barcode-label__qr svg')).toHaveAttribute('width', '87');
+    expect(container.querySelector('.barcode-label__qr svg')).toHaveAttribute('height', '87');
+    expect(container.querySelector('.barcode-label__qr svg'))
+      .toHaveAttribute('data-value', '00123456789012');
+    expect(container.querySelector('.barcode-label__qr svg'))
+      .toHaveAttribute('shape-rendering', 'crispEdges');
+    expect(container.querySelector('.barcode-label__qr svg'))
+      .toHaveAttribute('data-bg-color', 'transparent');
+    expect(container.querySelector('.barcode-label__qr svg'))
+      .toHaveAttribute('data-include-margin', 'true');
+    expect(container.querySelector('.barcode-label__qr'))
+      .toHaveStyle({ background: 'transparent' });
+    expect(container.querySelector('.barcode-label__qr canvas')).not.toBeInTheDocument();
+    const previewStyles = container.querySelector('style').textContent;
+    expect(previewStyles).toContain('font-size: 5.5pt;');
+    expect(previewStyles).toContain('font-size: 5pt;');
+    expect(previewStyles).toContain('font-size: 4.5pt;');
+    expect(previewStyles).toContain('font-size: 6pt;');
+    expect(previewStyles).toContain('border: none;');
+    expect(previewStyles).toContain('border-radius: 0;');
     expect(container.textContent).toContain('SHREE KAMACHI');
     expect(container.textContent).toContain('AMMAN STORE');
     expect(screen.getByRole('button', { name: 'Print Calibration Row' })).toBeDisabled();
@@ -283,7 +279,7 @@ describe('BarcodeLabelPrint', () => {
     expect(screen.getByRole('combobox', { name: 'Barcode printer' })).toHaveValue('TVS LP 46 NEO');
   });
 
-  test('shows the TSPL test preview beside the EPL product-label workflow', async () => {
+  test('shows a text-only TSPL connectivity test beside the QR-only EPL workflow', async () => {
     render(
       <BarcodeLabelPrint
         product={{ id: 8, name: 'Soap', barcode: '10000000000008' }}
@@ -292,19 +288,67 @@ describe('BarcodeLabelPrint', () => {
     );
 
     expect(screen.getByRole('region', { name: 'TSPL test label preview' }))
-      .toHaveTextContent('25 × 25 mm');
+      .toHaveTextContent('text-only QZ connection test');
     expect(screen.getByRole('region', { name: 'EPL product label preview' }))
       .toHaveTextContent('Four labels per row');
-    expect(screen.getByRole('button', { name: 'Print TSPL test label' }))
+    expect(screen.getByRole('button', { name: 'Print text-only test label' }))
       .toBeDisabled();
 
     await connectLocalPrinter();
-    fireEvent.click(screen.getByRole('button', { name: 'Print TSPL test label' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Print text-only test label' }));
 
     await waitFor(() => expect(printTsplTestLabel).toHaveBeenCalledWith('TVS LP 46 NEO'));
     expect(await screen.findByText(
       'TSPL test label submitted to TVS LP 46 NEO. Confirm the output on the printer.',
     )).toBeInTheDocument();
+  });
+
+  test('previews and offers the composed borderless calibration PNG only outside production', async () => {
+    const products = Array.from({ length: 4 }, (_, index) => ({
+      id: index + 70,
+      name: `PNG product ${index + 1}`,
+      barcode: `100000000000${index + 70}`,
+    }));
+    render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    const previewButton = await screen.findByRole('button', {
+      name: 'Generate calibration PNG preview',
+    });
+    await waitFor(() => expect(previewButton).toBeEnabled());
+    fireEvent.click(previewButton);
+
+    const preview = await screen.findByRole('img', {
+      name: 'Final PRN4 calibration PNG, 800 by 200 printer dots, without label borders',
+    });
+    expect(preview).toHaveAttribute('width', '800');
+    expect(preview).toHaveAttribute('height', '200');
+    expect(screen.getByRole('link', { name: 'Download PNG' }))
+      .toHaveAttribute('download', 'prn4-calibration-row.png');
+    expect(renderPrn4EplRows).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ productId: '70' }),
+        expect.objectContaining({ productId: '71' }),
+        expect.objectContaining({ productId: '72' }),
+        expect.objectContaining({ productId: '73' }),
+      ]),
+      expect.any(Map),
+    );
+  });
+
+  test('scales overflowing label text down to the configured minimum font size', () => {
+    const element = {
+      style: {},
+      clientWidth: 100,
+      scrollWidth: 140,
+    };
+
+    expect(fitBarcodeLabelText(element, 7, 4.5)).toBe(5);
+    expect(element.style.fontSize).toBe('5.00pt');
   });
 
   test('does not enable printing before QZ Tray is connected and a printer selected', async () => {

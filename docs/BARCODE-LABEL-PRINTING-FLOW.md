@@ -24,9 +24,9 @@ Product form
   -> Windows printer driver -> physical label printer
 ```
 
-The product label's QR code contains the saved product barcode. It is not a
-printed one-dimensional barcode. The separate printer-test button sends TSPL
-with a Code 128 test barcode; that test is not the product-label print path.
+The product label's only machine-readable graphic is a QR code containing the
+saved product barcode. The separate TSPL connectivity test is text-only; it
+does not print a barcode.
 
 ## 1. Product barcode creation and persistence
 
@@ -193,10 +193,15 @@ round to 2 decimals(selling price * (1 - clamped discount percentage / 100))
 The discount percentage is clamped between 0 and 100. The MRP is visually
 struck through. If a price is absent, the preview displays a dash.
 
-The QR is rendered as a canvas using `QRCodeCanvas` with error-correction
-level `L`, an included quiet-zone margin, and an 86 × 86 dot target. The text
-and QR are only rendered in the browser; the backend does not create an image
-or QR code.
+The QR is rendered as an SVG using `QRCodeSVG`, error-correction level `L`,
+crisp-edge rendering, and an included quiet-zone margin. It is rasterized
+directly to the 87 × 87 printer-dot target with `html2canvas`; unlike the old
+canvas path, capture does not downsample a device-pixel-ratio-scaled QR canvas.
+An 87-dot target gives a 3-dot module pitch for common 14-digit numeric values
+(21 QR modules plus a four-module quiet zone on each side). Longer saved values
+may use a denser QR version, so physical scan verification remains required.
+The text and QR are only rendered in the browser; the backend does not create
+an image or QR code.
 
 ## 5. QZ Tray connection and printer selection
 
@@ -264,12 +269,12 @@ The existing setup and hardware notes are in
 
 The dialog has two different test/print paths:
 
-### TSPL test label
+### Text-only TSPL connectivity test
 
-**Print TSPL test label** sends a small raw TSPL command containing `TEST ITEM`
-and a fixed Code 128 value `12345678`. It checks that QZ Tray can submit a
-command to the selected printer. It does not test the real product-label
-renderer, saved barcode QR, or PRN4/EPL output.
+**Print text-only test label** sends a small raw TSPL command containing `QZ
+TEST`. It checks that QZ Tray can submit a command to the selected printer and
+does not print a barcode. It does not test the real product-label renderer,
+saved barcode QR, or PRN4/EPL output.
 
 ### PRN4 calibration row
 
@@ -277,12 +282,19 @@ renderer, saved barcode QR, or PRN4/EPL output.
 It prints one copy each of the first four prepared products, regardless of
 their normal copy counts. Once QZ accepts the row, the UI asks the operator to
 physically verify the four-column order, label size, row pitch, and QR scans.
+Calibration and production rows print without a label outline.
 The operator must check the confirmation box before **Print All Labels** is
 enabled.
 
 Calibration is important because preview dimensions and QZ acceptance cannot
 verify the printer's loaded media, driver configuration, feed calibration, or
 actual scanner readability.
+
+Development builds also include a **Generate calibration PNG preview** action.
+It generates the final 800 × 200-dot calibration row before printing and
+provides a download link. The PNG has an opaque white label background, so the
+black text and QR code remain visible in preview tools that render transparency
+as black.
 
 ## 7. Raster-to-EPL conversion and physical print submission
 
@@ -300,33 +312,53 @@ The production label path is implemented by `src/utils/prn4Epl.js`.
 | Labels per row | 4 |
 | Vertical gap | 25 dots (about 3.1 mm) |
 | Row pitch | 225 dots (about 28.2 mm) |
-| QR target | 86 × 86 dots |
-| Column anchors | 776, 576, 376, 176 |
+| QR target | 87 × 87 dots |
+| QR top-left | 57, 50 dots within each label |
+| Border | 1 dot, 8-dot corner radius |
 
-The vertical origins are store line 1 at 3 dots, store line 2 at 22, product
-name at 39, QR at 57, MRP at 148, and selling price at 170.
+The preview positions are store baselines at 36 and 56 dots, QR at (57, 50),
+product name at baseline 143, MRP at baseline 163, and selling price at
+baseline 182. Text boxes use nearly the full label width. The preview shrinks
+overflowing text to its configured minimum size; the raster output keeps the
+same compact type sizes and scales long strings to fit its centered text bounds.
 
-The code captures individual text elements using `html2canvas` at
-`203 / 96` scale and requires the captured pixel dimensions to match their
-configured printer-dot dimensions. It reads the QR from its native canvas and
-resamples it to the 86 × 86 target while preserving its quiet zone.
+The label renderer draws text directly on a 200 × 200-dot white canvas and
+captures the QR SVG with `html2canvas` at `203 / 96` scale. The QR background is
+transparent, while its four-module quiet zone is retained and blends into the
+opaque white label background. The final row PNG therefore has white stock,
+black text, QR modules, and boundaries without a separate QR tile.
+
+Store text uses 15-dot type, product text 14-dot type, MRP 13-dot type, and
+selling price 16-dot type. Serif store text and bold sans-serif product/price
+text match the preview. All text is centered; store and product names are
+uppercased, and the MRP value is struck through.
 
 ### Bitmap composition
 
 For each group of up to four labels:
 
-1. `captureLabelGraphics` captures the store lines, product name, selling
-   price, MRP, and QR from the hidden/visible preview DOM.
-2. `captureBitmap` converts text elements to bitmaps and trims whitespace to
-   printable ink. `captureQrBitmap` reads the QR canvas.
-3. `composePrn4BitmapRow` places those graphics at the PRN4 coordinates and
-   rejects graphics that exceed the configured print area.
-4. `encodeBitmapRow` writes the row pixels to a browser canvas and encodes a
+1. `renderLabelBitmap` reads the store lines, product name, selling price, and
+   MRP from the preview DOM, draws the text at 4× resolution, and downsamples it
+   to the 200 × 200-dot label canvas.
+2. `captureQr` rasterizes only the transparent QR SVG at printer-dot resolution;
+   the QR quiet zone is preserved and blends into the white label.
+3. `composePrn4BitmapRow` places each completed label bitmap in the four-column
+   row without adding a label border. It preserves captured pixel orientation
+   without software rotation. The `ZT` header command remains unchanged.
+4. `encodeBitmapRow` writes the row pixels to a browser canvas and encodes an
    PNG as Base64.
 5. `renderPrn4EplRows` returns one `{ imageBase64, labels }` entry per row and
    caches graphics by product ID while rendering the job.
 
-Both rendering and QZ transport cap a row image at 17,000 Base64 characters.
+The QR is centered in each 200-dot label and its quiet zone blends into the
+white label surface. Development diagnostics preview/download the final
+composed calibration PNG before QZ submission. The label preview and PNG use
+the same vertical order, black-on-white styling, borderless label surface, and
+product/price hierarchy.
+
+Both rendering and QZ transport use a shared cap of 25,000 Base64 characters
+per row. This leaves headroom for the composed 800 × 200-dot image while
+remaining far below the backend's 1 MB JSON request limit.
 The QZ service rejects empty, non-PNG, oversized images, missing printer names,
 disconnected requests, and label counts outside one through four. The UI also
 requires the selected printer to be in QZ Tray's current discovered-printer
@@ -340,8 +372,8 @@ pieces of data:
 1. `PRN4_HEADER` (`I8,A`, `q800`, `Q200,25`, and other EPL setup commands),
    which initializes the job and sets row media geometry.
 2. The Base64 PNG as QZ raw image data, with `language: EPL`, origin `(0, 0)`,
-   and alpha quantization. QZ converts the monochrome image into printer
-   graphics.
+   and luma quantization. Black artwork remains printable while the opaque
+   white label background remains unprinted.
 3. `P1` to print one row.
 
 The browser submits rows sequentially. It increments the accepted-label count
@@ -397,14 +429,14 @@ stock quantities.
 | `src/components/shared/BarcodeLabelPrint.js`: `productIdOf`, `readSavedProduct`, `getStoreNameLines` | Normalizes IDs, validates ensure-barcode responses, and splits store name. |
 | `BarcodeLabelPrint`: product-preparation effect, copy/row calculations | Reuses saved barcodes or persists missing ones; refreshes products; builds per-product copies and four-label preview rows. |
 | `BarcodeLabelPrint`: `handleCopyCountChange`, `handleConnectQZ`, `handlePrinterChange` | Manages quantities, QZ discovery, printer persistence, and calibration reset. |
-| `BarcodeLabelPrint`: `handlePrintTsplTest`, `handlePrint` | Sends the distinct TSPL test or the calibrated PRN4/EPL product rows. |
+| `BarcodeLabelPrint`: `handlePrintTsplTest`, `handlePreviewPng`, `handlePrint` | Sends the text-only TSPL test, previews the development calibration PNG, or submits PRN4/EPL product rows. |
 | `src/api/products.js`: `generateProductBarcodeAPI`, `ensureProductBarcodeAPI` | Calls barcode candidate and ensure endpoints. |
 | `src/services/qzBarcodePrintService.js`: `isConnected`, `configureSigning`, `connectQZ`, `disconnectQZ`, `isQZConnected` | Configures QZ signing and manages/checks its WebSocket. |
 | `qzBarcodePrintService.js`: `getBarcodePrinters`, `selectBarcodePrinter`, `getSelectedBarcodePrinter`, `getBarcodePrintStatus` | Discovers, saves, restores, and validates the printer selection. |
-| `qzBarcodePrintService.js`: `printBarcodeLabels`, `printTsplTestLabel` | Submits production EPL-image rows and the separate TSPL test. |
+| `qzBarcodePrintService.js`: `printBarcodeLabels`, `printTsplTestLabel` | Submits production EPL-image rows and the text-only TSPL connectivity test. |
 | `qzBarcodePrintService.js`: `isValidPrn4Image` | Validates image format and signed-image size before QZ submission. |
-| `src/utils/prn4Epl.js`: `hasInk`, `cropBitmapToInk`, `bitmapPosition`, `composePrn4BitmapRow`, `labelGraphics`, `renderPrn4EplRows` | Finds/crops printable pixels, calculates safe placement, composes rows, and returns encoded PNG rows. |
-| `prn4Epl.js`: `captureBitmap`, `captureQrBitmap`, `captureLabelGraphics`, `drawBitmap`, `encodeBitmapRow` | Captures, positions, rotates, and encodes individual label graphics. |
+| `src/utils/prn4Epl.js`: `hasInk`, `cropBitmapToInk`, `bitmapPosition`, `composePrn4BitmapRow`, `labelGraphics`, `renderPrn4EplRows` | Finds/crops printable pixels, calculates safe placement, composes regular or calibration rows, and returns encoded PNG rows. |
+| `prn4Epl.js`: `renderLabelBitmap`, `captureQr`, `composePrn4BitmapRow`, `drawLabelBitmap`, `encodeBitmapRow` | Supersamples label text, positions QR graphics, composes borderless rows, and encodes each label row. |
 
 ### Backend
 
@@ -425,8 +457,9 @@ The paths in this table are relative to the companion backend repository at
 ### Tests
 
 - `src/components/shared/BarcodeLabelPrint.test.js` covers saved/missing
-  barcodes, layout, calibration gating, copy counts, and partial submissions.
+  barcodes, QR-only rendering, development PNG diagnostics, layout, calibration
+  gating, copy counts, and partial submissions.
 - `src/services/qzBarcodePrintService.test.js` covers QZ connect/signing,
-  printer persistence, EPL row payloads, and TSPL test validation.
+  printer persistence, EPL row payloads, and the text-only TSPL test.
 - `src/utils/prn4Epl.test.js` covers dimensions, cropping, row composition,
   PNG-row rendering, and order.

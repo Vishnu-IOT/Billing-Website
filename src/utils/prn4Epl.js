@@ -1,5 +1,14 @@
-import html2canvas from 'html2canvas';
+import html2canvas from "html2canvas";
 
+/**
+ * PRN4 label renderer.
+ *
+ * Text is drawn straight onto a 200 x 200 dot canvas (25 mm x 25 mm @ 203 dpi),
+ * so it can never be clipped by a DOM box. Only the QR code is captured from the
+ * preview element. Four labels are composed into one 800 x 200 row bitmap.
+ *
+ * Positions were measured from the approved preview image.
+ */
 export const PRN4_LAYOUT = Object.freeze({
   dpi: 203,
   printWidthDots: 800,
@@ -7,34 +16,75 @@ export const PRN4_LAYOUT = Object.freeze({
   labelHeightDots: 200,
   verticalGapDots: 25,
   columns: [776, 576, 376, 176],
-  qrSizeDots: 86,
-  qrCenterOffsetDots: 34,
+  columnAnchorInsetDots: 24,
+  textRightMarginDots: 11,
   qrCenterRightMarginDots: 57,
+  qrSizeDots: 87, // includes quiet zone; visible QR is ~63 dots
+  qr: { x: 57, y: 38 }, // top-left of the 87-dot QR capture inside the label
+
+  // Used by BarcodeLabelPrint.js (preview). Keep these.
   textBoxes: {
-    store: { width: 150, height: 14 },
-    product: { width: 158, height: 18 },
-    mrp: { width: 134, height: 14 },
-    price: { width: 158, height: 22 },
+    store: { width: 178, height: 18 },
+    product: { width: 178, height: 20 },
+    mrp: { width: 178, height: 16 },
+    price: { width: 178, height: 24 },
   },
   y: {
-    storeFirst: 3,
+    storeFirst: 4,
     storeSecond: 22,
-    product: 39,
-    qr: 57,
-    mrp: 148,
-    price: 170,
+    qr: 42,
+    product: 132,
+    mrp: 153,
+    price: 171,
+  },
+
+  // Used by the print renderer (this is what moves the printed label)
+  leftMarginDots: 23,
+  textMaxWidthDots: 166,
+  centerX: 100,
+  text: {
+    storeFirst: {
+      baseline: 22,
+      font: '500 15px Georgia, "Times New Roman", serif',
+      maxWidth: 178,
+    },
+    storeSecond: {
+      baseline: 40,
+      font: '500 15px Georgia, "Times New Roman", serif',
+      maxWidth: 178,
+    },
+    product: {
+      baseline: 137,
+      font: '600 14px "Arial Black", Arial, Helvetica, sans-serif',
+      maxWidth: 166,
+    },
+    mrp: {
+      baseline: 157,
+      font: '600 14px Arial, Helvetica, sans-serif',
+      fontSize: 14,
+      maxWidth: 166,
+    },
+    price: {
+      baseline: 176,
+      font: '600 16px "Arial Black", Arial, Helvetica, sans-serif',
+      maxWidth: 166,
+    },
   },
 });
 
-export const PRN4_HEADER = 'I8,A\r\nq800\r\nO\r\nJF\r\nZT\r\nQ200,25\r\nN\r\n';
+export const PRN4_HEADER = "I8,A\r\nq800\r\nO\r\nJF\r\nZT\r\nQ200,25\r\nN\r\n";
+
+export const MAX_PRN4_IMAGE_BASE64_LENGTH = 25000;
 
 const LABELS_PER_ROW = PRN4_LAYOUT.columns.length;
-const MAX_IMAGE_ROW_LENGTH = 17000;
 const RASTER_SCALE = PRN4_LAYOUT.dpi / 96;
+const TEXT_SUPERSAMPLE = 4;
 
 function hasInk(data, offset) {
   const alpha = data[offset + 3];
-  return alpha > 16 && (data[offset] + data[offset + 1] + data[offset + 2]) / 3 < 190;
+  return (
+    alpha > 16 && (data[offset] + data[offset + 1] + data[offset + 2]) / 3 < 190
+  );
 }
 
 export function cropBitmapToInk(bitmap, padding = 1) {
@@ -47,7 +97,7 @@ export function cropBitmapToInk(bitmap, padding = 1) {
     !data ||
     data.length !== width * height * 4
   ) {
-    throw new Error('A label graphic has invalid bitmap data.');
+    throw new Error("A label graphic has invalid bitmap data.");
   }
 
   let left = width;
@@ -66,7 +116,7 @@ export function cropBitmapToInk(bitmap, padding = 1) {
   }
 
   if (right < left || bottom < top) {
-    throw new Error('A label text graphic rendered without printable pixels.');
+    throw new Error("A label text graphic rendered without printable pixels.");
   }
 
   left = Math.max(0, left - padding);
@@ -80,7 +130,10 @@ export function cropBitmapToInk(bitmap, padding = 1) {
   for (let y = 0; y < croppedHeight; y += 1) {
     const sourceStart = ((top + y) * width + left) * 4;
     const targetStart = y * croppedWidth * 4;
-    croppedData.set(data.subarray(sourceStart, sourceStart + croppedWidth * 4), targetStart);
+    croppedData.set(
+      data.subarray(sourceStart, sourceStart + croppedWidth * 4),
+      targetStart,
+    );
   }
 
   return {
@@ -94,219 +147,197 @@ export function cropBitmapToInk(bitmap, padding = 1) {
   };
 }
 
-function bitmapPosition(bitmap, anchorX, anchorY) {
-  const { width, height, data } = bitmap || {};
-  if (
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width < 1 ||
-    height < 1 ||
-    !data ||
-    data.length !== width * height * 4 ||
-    !Number.isInteger(anchorX) ||
-    !Number.isInteger(anchorY)
-  ) {
-    throw new Error('A PRN4 label graphic has invalid dimensions or position.');
-  }
-
-  const paddedWidth = Math.ceil(width / 8) * 8;
-  const sourceWidth = Number.isInteger(bitmap.sourceWidth) ? bitmap.sourceWidth : width;
-  const sourceHeight = Number.isInteger(bitmap.sourceHeight) ? bitmap.sourceHeight : height;
-  const offsetX = Number.isInteger(bitmap.offsetX) ? bitmap.offsetX : 0;
-  const offsetY = Number.isInteger(bitmap.offsetY) ? bitmap.offsetY : 0;
-  const rotatedOffsetX = Math.max(0, sourceWidth - offsetX - width);
-  const rotatedOffsetY = Math.max(0, sourceHeight - offsetY - height);
-  const x = anchorX - rotatedOffsetX - paddedWidth;
-  const y = anchorY + rotatedOffsetY;
-  if (
-    x < 0 ||
-    y < 0 ||
-    x + paddedWidth > PRN4_LAYOUT.printWidthDots ||
-    y + height > PRN4_LAYOUT.labelHeightDots
-  ) {
-    throw new Error('A PRN4 label graphic falls outside the configured print area.');
-  }
-
-  return {
-    x,
-    y,
-    width,
-    height,
-    leftPadding: paddedWidth - width,
-  };
+function elementText(element, selector) {
+  const node = element.querySelector(selector);
+  if (!node) throw new Error(`The PRN4 preview is missing ${selector}.`);
+  return String(node.textContent || "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-async function captureBitmap(element, width, height, preserveQuietZone = false) {
-  if (!element) {
-    throw new Error('A PRN4 label preview element is unavailable.');
-  }
-  if (!preserveQuietZone && !String(element.textContent || '').trim()) {
-    return {
-      width: 1,
-      height: 1,
-      data: new Uint8ClampedArray([255, 255, 255, 255]),
-    };
-  }
+/** Draw one line of text; squeezes it horizontally if it is wider than maxWidth. */
+function drawText(ctx, text, spec, x, align) {
+  if (!text) return;
+  ctx.save();
+  ctx.font = spec.font;
+  ctx.textAlign = align;
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#000";
 
+  const measured = ctx.measureText(text).width;
+  const scaleX = measured > spec.maxWidth ? spec.maxWidth / measured : 1;
+  ctx.translate(x, spec.baseline);
+  ctx.scale(scaleX, 1);
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
+async function captureQr(element) {
+  const size = PRN4_LAYOUT.qrSizeDots;
   const canvas = await html2canvas(element, {
-    backgroundColor: '#ffffff',
-    height: height * 96 / PRN4_LAYOUT.dpi,
+    backgroundColor: null,
+    height: (size * 96) / PRN4_LAYOUT.dpi,
     logging: false,
     scale: RASTER_SCALE,
     useCORS: true,
-    width: width * 96 / PRN4_LAYOUT.dpi,
+    width: (size * 96) / PRN4_LAYOUT.dpi,
   });
-  if (canvas.width !== width || canvas.height !== height) {
+  if (canvas.width !== size || canvas.height !== size) {
     throw new Error(
-      `A PRN4 label graphic rendered at ${canvas.width} × ${canvas.height} dots instead of ${width} × ${height}.`,
+      `The PRN4 QR code rendered at ${canvas.width} × ${canvas.height} dots instead of ${size} × ${size}.`,
     );
   }
-  const context = canvas.getContext('2d');
-  if (!context) {
-    throw new Error('The browser could not read a PRN4 label graphic.');
-  }
-  const bitmap = context.getImageData(0, 0, width, height);
-  return preserveQuietZone
-    ? {
-      width,
-      height,
-      data: bitmap.data,
-      offsetX: 0,
-      offsetY: 0,
-      sourceWidth: width,
-      sourceHeight: height,
-    }
-    : cropBitmapToInk(bitmap);
+  return canvas;
 }
 
-function captureQrBitmap(element, width, height) {
-  const canvas = element?.querySelector('canvas');
-  if (
-    !canvas ||
-    !Number.isInteger(canvas.width) ||
-    !Number.isInteger(canvas.height) ||
-    canvas.width < 1 ||
-    canvas.height < 1
-  ) {
-    throw new Error('The PRN4 QR canvas is missing or has invalid dimensions.');
+function drawMrpText(ctx, labelElement, spec, x) {
+  const valueElement = labelElement.querySelector(".barcode-label__mrp-value");
+  if (!valueElement) {
+    drawText(
+      ctx,
+      elementText(labelElement, ".barcode-label__mrp"),
+      spec,
+      x,
+      "center",
+    );
+    return;
   }
-  const context = canvas.getContext('2d');
-  if (!context) {
-    throw new Error('The browser could not read the PRN4 QR canvas.');
-  }
-  const source = context.getImageData(0, 0, canvas.width, canvas.height);
-  const data = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y += 1) {
-    const sourceY = Math.floor(y * canvas.height / height);
-    for (let x = 0; x < width; x += 1) {
-      const sourceX = Math.floor(x * canvas.width / width);
-      const sourceOffset = (sourceY * canvas.width + sourceX) * 4;
-      const targetOffset = (y * width + x) * 4;
-      data[targetOffset] = source.data[sourceOffset];
-      data[targetOffset + 1] = source.data[sourceOffset + 1];
-      data[targetOffset + 2] = source.data[sourceOffset + 2];
-      data[targetOffset + 3] = source.data[sourceOffset + 3];
-    }
-  }
-  return {
-    width,
-    height,
-    data,
-    offsetX: 0,
-    offsetY: 0,
-    sourceWidth: width,
-    sourceHeight: height,
-  };
+
+  const value = String(valueElement.textContent || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const prefix = "MRP: ";
+  const text = `${prefix}${value}`;
+  ctx.save();
+  ctx.font = spec.font;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#000";
+
+  const textWidth = ctx.measureText(text).width;
+  const scaleX = textWidth > spec.maxWidth ? spec.maxWidth / textWidth : 1;
+  const prefixWidth = ctx.measureText(prefix).width;
+  const valueWidth = ctx.measureText(value).width;
+  ctx.translate(x, spec.baseline);
+  ctx.scale(scaleX, 1);
+  ctx.fillText(text, 0, 0);
+
+  const valueStart = -textWidth / 2 + prefixWidth;
+  const strikeY = -spec.fontSize * 0.35;
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  ctx.moveTo(valueStart, strikeY);
+  ctx.lineTo(valueStart + valueWidth, strikeY);
+  ctx.stroke();
+  ctx.restore();
 }
 
-async function captureLabelGraphics(label, labelElements) {
-  const productId = String(label.productId || label.product?.id || label.product?._id || '');
+async function renderLabelBitmap(label, labelElements) {
+  const productId = String(
+    label.productId || label.product?.id || label.product?._id || "",
+  );
   const element = labelElements.get(productId);
   if (!element) {
-    throw new Error(`The PRN4 preview for product ${productId || '(unknown)'} is unavailable.`);
+    throw new Error(
+      `The PRN4 preview for product ${productId || "(unknown)"} is unavailable.`,
+    );
   }
 
-  const textBox = (selector) => {
-    const node = element.querySelector(selector);
-    if (!node) throw new Error(`The PRN4 preview is missing ${selector}.`);
-    return node;
-  };
-  const boxes = PRN4_LAYOUT.textBoxes;
-  const qrElement = textBox('.barcode-label__qr');
-  return {
-    storeFirst: await captureBitmap(
-      textBox('.barcode-label__store-first'),
-      boxes.store.width,
-      boxes.store.height,
-    ),
-    product: await captureBitmap(
-      textBox('.barcode-label__product'),
-      boxes.product.width,
-      boxes.product.height,
-    ),
-    price: await captureBitmap(
-      textBox('.barcode-label__selling-price'),
-      boxes.price.width,
-      boxes.price.height,
-    ),
-    qr: captureQrBitmap(
-      qrElement,
-      PRN4_LAYOUT.qrSizeDots,
-      PRN4_LAYOUT.qrSizeDots,
-    ),
-    mrp: await captureBitmap(
-      textBox('.barcode-label__mrp'),
-      boxes.mrp.width,
-      boxes.mrp.height,
-    ),
-    storeSecond: await captureBitmap(
-      textBox('.barcode-label__store-second'),
-      boxes.store.width,
-      boxes.store.height,
-    ),
-  };
+  const qrElement = element.querySelector(".barcode-label__qr");
+  if (!qrElement)
+    throw new Error("The PRN4 preview is missing .barcode-label__qr.");
+
+  if (document.fonts && document.fonts.ready) {
+    await document.fonts.ready;
+  }
+
+  const { labelWidthDots: W, labelHeightDots: H, text, centerX } = PRN4_LAYOUT;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("The browser could not draw a PRN4 label.");
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+
+  const textCanvas = document.createElement("canvas");
+  textCanvas.width = W * TEXT_SUPERSAMPLE;
+  textCanvas.height = H * TEXT_SUPERSAMPLE;
+  const textCtx = textCanvas.getContext("2d");
+  if (!textCtx) throw new Error("The browser could not draw PRN4 label text.");
+  textCtx.scale(TEXT_SUPERSAMPLE, TEXT_SUPERSAMPLE);
+
+  drawText(
+    textCtx,
+    elementText(element, ".barcode-label__store-first").toUpperCase(),
+    text.storeFirst,
+    centerX,
+    "center",
+  );
+  drawText(
+    textCtx,
+    elementText(element, ".barcode-label__store-second").toUpperCase(),
+    text.storeSecond,
+    centerX,
+    "center",
+  );
+
+  drawText(
+    textCtx,
+    elementText(element, ".barcode-label__product").toUpperCase(),
+    text.product,
+    centerX,
+    "center",
+  );
+  drawMrpText(textCtx, element, text.mrp, centerX);
+  drawText(
+    textCtx,
+    elementText(element, ".barcode-label__selling-price"),
+    text.price,
+    centerX,
+    "center",
+  );
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(textCanvas, 0, 0, W, H);
+
+  const qrCanvas = await captureQr(qrElement);
+  ctx.drawImage(qrCanvas, PRN4_LAYOUT.qr.x, PRN4_LAYOUT.qr.y);
+
+  const image = ctx.getImageData(0, 0, W, H);
+  return { width: W, height: H, data: image.data };
 }
 
-function drawBitmap(row, bitmap, anchorX, anchorY) {
-  const position = bitmapPosition(bitmap, anchorX, anchorY);
-  for (let outputY = 0; outputY < position.height; outputY += 1) {
-    const sourceY = position.height - outputY - 1;
-    for (let sourceX = 0; sourceX < position.width; sourceX += 1) {
-      const rotatedSourceX = position.width - sourceX - 1;
-      const sourceOffset = (sourceY * position.width + rotatedSourceX) * 4;
-      if (!hasInk(bitmap.data, sourceOffset)) continue;
+function setBlack(row, x, y) {
+  if (x < 0 || y < 0 || x >= row.width || y >= row.height) return;
+  const offset = (y * row.width + x) * 4;
+  row.data[offset] = 0;
+  row.data[offset + 1] = 0;
+  row.data[offset + 2] = 0;
+  row.data[offset + 3] = 255;
+}
 
-      const destinationX = position.x + position.leftPadding + sourceX;
-      const destinationY = position.y + outputY;
-      const destinationOffset =
-        (destinationY * PRN4_LAYOUT.printWidthDots + destinationX) * 4;
-      row.data[destinationOffset] = 0;
-      row.data[destinationOffset + 1] = 0;
-      row.data[destinationOffset + 2] = 0;
-      row.data[destinationOffset + 3] = 255;
+function drawLabelBitmap(row, label, left) {
+  for (let y = 0; y < label.height; y += 1) {
+    for (let x = 0; x < label.width; x += 1) {
+      if (hasInk(label.data, (y * label.width + x) * 4))
+        setBlack(row, left + x, y);
     }
   }
 }
 
-function labelGraphics(graphics, columnX) {
-  const { y } = PRN4_LAYOUT;
-  return [
-    [graphics.storeFirst, columnX, y.storeFirst],
-    [graphics.product, columnX - 10, y.product],
-    [graphics.price, columnX - 15, y.price],
-    [graphics.qr, columnX - PRN4_LAYOUT.qrCenterOffsetDots, y.qr],
-    [graphics.mrp, columnX - 47, y.mrp],
-    [graphics.storeSecond, columnX - 2, y.storeSecond],
-  ];
-}
-
-export function composePrn4BitmapRow(columnGraphics) {
+export function composePrn4BitmapRow(labelBitmaps) {
   if (
-    !Array.isArray(columnGraphics) ||
-    columnGraphics.length < 1 ||
-    columnGraphics.length > LABELS_PER_ROW
+    !Array.isArray(labelBitmaps) ||
+    labelBitmaps.length < 1 ||
+    labelBitmaps.length > LABELS_PER_ROW
   ) {
-    throw new Error('A PRN4 row must contain between one and four label graphics.');
+    throw new Error(
+      "A PRN4 row must contain between one and four label graphics.",
+    );
   }
 
   const row = {
@@ -316,36 +347,37 @@ export function composePrn4BitmapRow(columnGraphics) {
       PRN4_LAYOUT.printWidthDots * PRN4_LAYOUT.labelHeightDots * 4,
     ),
   };
-  columnGraphics.forEach((graphics, column) => {
-    labelGraphics(graphics, PRN4_LAYOUT.columns[column]).forEach(
-      ([bitmap, anchorX, anchorY]) => drawBitmap(row, bitmap, anchorX, anchorY),
-    );
+  row.data.fill(255);
+  labelBitmaps.forEach((bitmap, column) => {
+    const left =
+      PRN4_LAYOUT.printWidthDots - (column + 1) * PRN4_LAYOUT.labelWidthDots;
+    drawLabelBitmap(row, bitmap, left);
   });
 
   return row;
 }
 
 function encodeBitmapRow(bitmap) {
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext("2d");
   if (!context) {
-    throw new Error('The browser could not encode the PRN4 label row.');
+    throw new Error("The browser could not encode the PRN4 label row.");
   }
   const image = context.createImageData(bitmap.width, bitmap.height);
   image.data.set(bitmap.data);
   context.putImageData(image, 0, 0);
 
-  const dataUrl = canvas.toDataURL('image/png');
-  const separator = dataUrl.indexOf(',');
-  if (!dataUrl.startsWith('data:image/png;base64,') || separator < 0) {
-    throw new Error('The browser could not encode the PRN4 label row as PNG.');
+  const dataUrl = canvas.toDataURL("image/png");
+  const separator = dataUrl.indexOf(",");
+  if (!dataUrl.startsWith("data:image/png;base64,") || separator < 0) {
+    throw new Error("The browser could not encode the PRN4 label row as PNG.");
   }
   const imageBase64 = dataUrl.slice(separator + 1);
-  if (!imageBase64 || imageBase64.length > MAX_IMAGE_ROW_LENGTH) {
+  if (!imageBase64 || imageBase64.length > MAX_PRN4_IMAGE_BASE64_LENGTH) {
     throw new Error(
-      `The PRN4 row image is ${imageBase64.length.toLocaleString()} base64 characters; the maximum is ${MAX_IMAGE_ROW_LENGTH.toLocaleString()}.`,
+      `The PRN4 row image is ${imageBase64.length.toLocaleString()} base64 characters; the maximum is ${MAX_PRN4_IMAGE_BASE64_LENGTH.toLocaleString()}.`,
     );
   }
   return imageBase64;
@@ -353,29 +385,31 @@ function encodeBitmapRow(bitmap) {
 
 export async function renderPrn4EplRows(labels, labelElements) {
   if (!Array.isArray(labels) || labels.length === 0) {
-    throw new Error('There are no PRN4 barcode labels to print.');
+    throw new Error("There are no PRN4 barcode labels to print.");
   }
 
   const cache = new Map();
   const rows = [];
   for (let start = 0; start < labels.length; start += LABELS_PER_ROW) {
     const rowLabels = labels.slice(start, start + LABELS_PER_ROW);
-    const columnGraphics = [];
+    const labelBitmaps = [];
 
     for (let column = 0; column < rowLabels.length; column += 1) {
       const label = rowLabels[column];
-      const productId = String(label.productId || label.product?.id || label.product?._id || '');
-      let graphics = cache.get(productId);
-      if (!graphics) {
-        graphics = await captureLabelGraphics(label, labelElements);
-        cache.set(productId, graphics);
+      const productId = String(
+        label.productId || label.product?.id || label.product?._id || "",
+      );
+      let bitmap = cache.get(productId);
+      if (!bitmap) {
+        bitmap = await renderLabelBitmap(label, labelElements);
+        cache.set(productId, bitmap);
       }
-      columnGraphics.push(graphics);
+      labelBitmaps.push(bitmap);
     }
 
     rows.push({
-      imageBase64: encodeBitmapRow(composePrn4BitmapRow(columnGraphics)),
-      labels: columnGraphics.length,
+      imageBase64: encodeBitmapRow(composePrn4BitmapRow(labelBitmaps)),
+      labels: labelBitmaps.length,
     });
   }
 

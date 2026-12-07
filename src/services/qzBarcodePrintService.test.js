@@ -122,7 +122,7 @@ describe('qzBarcodePrintService', () => {
           language: 'EPL',
           x: 0,
           y: 0,
-          quantization: 'alpha',
+          quantization: 'luma',
         },
       },
       'P1\r\n',
@@ -144,6 +144,21 @@ describe('qzBarcodePrintService', () => {
     })).rejects.toThrow('invalid PNG data or exceeds the QZ signing limit');
   });
 
+  test('submits a valid PNG row that exceeds the former 20,000-character cap', async () => {
+    await connectQZ();
+    const imageBase64 = `iVBORw0KGgo${'A'.repeat(20324 - 11)}`;
+
+    await expect(printBarcodeLabels({
+      imageBase64,
+      labels: 4,
+      printerName: 'TVS LP 46 NEO',
+    })).resolves.toEqual({ status: 'submitted', labelsQueued: 4 });
+    expect(qz.print).toHaveBeenCalledWith(
+      'qz-config',
+      expect.arrayContaining([expect.objectContaining({ data: imageBase64 })]),
+    );
+  });
+
   test('sends the TSPL test label to the exact discovered QZ printer', async () => {
     await connectQZ();
 
@@ -163,11 +178,11 @@ describe('qzBarcodePrintService', () => {
         'SIZE 25 mm, 25 mm\n',
         'GAP 3 mm, 0 mm\n',
         'CLS\n',
-        'TEXT 20,20,"3",0,1,1,"TEST ITEM"\n',
-        'BARCODE 20,60,"128",50,1,0,2,2,"12345678"\n',
+        'TEXT 20,20,"2",0,1,1,"QZ TEST"\n',
         'PRINT 1,1\n',
       ].join(''),
     }]);
+    expect(qz.print.mock.calls[0][1][0].data).not.toMatch(/BARCODE|QRCODE/i);
   });
 
   test('rejects a TSPL test request for an unavailable printer', async () => {
