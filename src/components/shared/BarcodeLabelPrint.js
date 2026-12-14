@@ -14,7 +14,9 @@ import {
 } from '../../services/qzBarcodePrintService';
 import { PRN4_LAYOUT, renderPrn4EplRows } from '../../utils/prn4Epl';
 import { formatCurrency } from '../../utils/currency';
-import { getDiscountedSalesPrice } from '../../utils/gstPricing';
+import { splitGstPrice } from '../../utils/gstPricing';
+import { getProductBaseUnit, formatQuantity } from '../../utils/quantityUnits';
+import { loadBatchesCached } from '../../utils/productBatchCache';
 import { Button } from '../ui';
 import { FiCheckCircle, FiPrinter } from 'react-icons/fi';
 
@@ -282,6 +284,17 @@ const LABEL_PREVIEW_STYLES = `
     text-align: center;
     font: inherit;
   }
+  .barcode-label-print__copy-row select {
+    box-sizing: border-box;
+    width: min(320px, 42vw);
+    min-height: 34px;
+    padding: 5px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font: inherit;
+  }
   .barcode-label-print__message {
     display: flex;
     align-items: flex-start;
@@ -540,6 +553,7 @@ const LABEL_PREVIEW_STYLES = `
 `;
 
 const productIdOf = (product) => String(product?.id || product?._id || '');
+const batchIdOf = (batch) => String(batch?.id || batch?._id || '');
 
 function readSavedProduct(response, originalProduct) {
   const savedProduct =
@@ -616,6 +630,10 @@ export default function BarcodeLabelPrint({
       : 1;
   const [preparedProducts, setPreparedProducts] = useState([]);
   const [copiesByProduct, setCopiesByProduct] = useState({});
+  const [batchOptionsByProduct, setBatchOptionsByProduct] = useState({});
+  const [selectedBatchByProduct, setSelectedBatchByProduct] = useState({});
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState('');
   const [qzConnecting, setQzConnecting] = useState(false);
   const [qzError, setQzError] = useState('');
   const [qzConnected, setQzConnected] = useState(false);
@@ -719,6 +737,115 @@ export default function BarcodeLabelPrint({
       cancelled = true;
     };
   }, [defaultCopies, onBarcodeSaved, sourceProducts]);
+
+  useEffect(() => {
+    let active = true;
+    if (preparedProducts.length === 0) {
+      setBatchOptionsByProduct({});
+      setSelectedBatchByProduct({});
+      setBatchError('');
+      setBatchLoading(false);
+      return undefined;
+    }
+
+    setBatchLoading(true);
+    setBatchError('');
+    Promise.all(
+      preparedProducts.map(async (product) => {
+        const productId = productIdOf(product);
+        const response = await loadBatchesCached(productId, {
+          availableOnly: true,
+        });
+        const batches = response?.data?.data || response?.data || response;
+        if (!Array.isArray(batches)) {
+          throw new Error(`Could not read available batches for ${product.name}.`);
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const options = batches
+          .filter((batch) => {
+            const available = Number(
+              batch.availableQuantity ?? batch.quantity ?? 0,
+            );
+            const expiry = String(
+              batch.expiryDate || batch.expiry_date || '',
+            ).slice(0, 10);
+            return (
+              batchIdOf(batch) &&
+              Number.isFinite(available) &&
+              available > 0 &&
+              (!expiry || expiry >= today)
+            );
+          })
+          .map((batch) => {
+            const mrp = Number(
+              batch.mrp ?? batch.MRP ?? product.MRP ?? product.mrp,
+            );
+            const salePrice = Number(
+              batch.salePrice ??
+                batch.sellingPrice ??
+                product.sellingPrice ??
+                product.salesPrice,
+            );
+            return {
+              ...batch,
+              availableQuantity: Number(
+                batch.availableQuantity ?? batch.quantity ?? 0,
+              ),
+              mrp: Number.isFinite(mrp) ? mrp : null,
+              salePrice: Number.isFinite(salePrice) ? salePrice : null,
+              gstPercentage: Number(
+                batch.gstPercentage ?? product.taxRate ?? 0,
+              ),
+              sellingPriceType:
+                batch.sellingPriceType || product.sellingPriceType,
+            };
+          });
+        return [productId, options];
+      }),
+    )
+      .then((entries) => {
+        if (!active) return;
+        const optionsByProduct = Object.fromEntries(entries);
+        setBatchOptionsByProduct(optionsByProduct);
+        setSelectedBatchByProduct((current) => {
+          const next = {};
+          entries.forEach(([productId, options]) => {
+            const currentId = current[productId];
+            if (options.some((batch) => batchIdOf(batch) === currentId)) {
+              next[productId] = currentId;
+            } else if (options.length === 1) {
+              next[productId] = batchIdOf(options[0]);
+            }
+          });
+          return next;
+        });
+      })
+      .catch((loadError) => {
+        if (active) {
+          setBatchOptionsByProduct({});
+          setSelectedBatchByProduct({});
+          setBatchError(loadError.message || 'Could not load available product batches.');
+        }
+      })
+      .finally(() => {
+        if (active) setBatchLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [preparedProducts]);
+
+  const selectedBatchForProduct = (product) => {
+    const productId = productIdOf(product);
+    const selectedId = selectedBatchByProduct[productId];
+    return (batchOptionsByProduct[productId] || []).find(
+      (batch) => batchIdOf(batch) === selectedId,
+    ) || null;
+  };
+  const batchSelectionsComplete =
+    preparedProducts.length > 0 &&
+    preparedProducts.every((product) => Boolean(selectedBatchForProduct(product)));
 
   const validCopies = preparedProducts.every((item) => {
     const count = Number(copiesByProduct[productIdOf(item)] ?? defaultCopies);
@@ -865,6 +992,10 @@ export default function BarcodeLabelPrint({
 
   async function handlePrint(calibrationOnly = false) {
     if (printing || !printLabels.length) return;
+    if (!batchSelectionsComplete) {
+      setPrintError('Select an available batch for every product before printing.');
+      return;
+    }
     if (calibrationOnly && preparedProducts.length < LABELS_PER_ROW) {
       setPrintError('Select at least four different products for a calibration row.');
       return;
@@ -926,6 +1057,8 @@ export default function BarcodeLabelPrint({
 
   const canPrint =
     !loading &&
+    !batchLoading &&
+    !batchError &&
     !error &&
     !qzConnecting &&
     !qzError &&
@@ -933,11 +1066,13 @@ export default function BarcodeLabelPrint({
     Boolean(selectedPrinter) &&
     barcodePrinters.includes(selectedPrinter) &&
     Boolean(String(companyName).trim()) &&
+    batchSelectionsComplete &&
     validCopies &&
     preparedProducts.length <= MAX_PRODUCTS_PER_JOB &&
     printLabels.length <= MAX_LABELS_PER_JOB &&
     printLabels.length > 0;
   const canPrintCalibration = canPrint && preparedProducts.length >= LABELS_PER_ROW;
+  const calibrationRequired = preparedProducts.length >= LABELS_PER_ROW;
   const printerStatus = qzConnecting
     ? 'Connecting to QZ Tray'
     : qzError
@@ -1133,12 +1268,44 @@ export default function BarcodeLabelPrint({
           <div className="barcode-label-print__copies">
             {preparedProducts.map((item) => {
               const id = productIdOf(item);
+              const batches = batchOptionsByProduct[id] || [];
+              const selectedBatchId = selectedBatchByProduct[id] || '';
               return (
-                <label key={id} className="barcode-label-print__copy-row">
+                <div key={id} className="barcode-label-print__copy-row">
                   <span className="barcode-label-print__copy-name" title={item.name}>
                     {item.name}
                   </span>
-                  <span className="barcode-label-print__copy-control">
+                  <label className="barcode-label-print__copy-control">
+                    Batch
+                    <select
+                      value={selectedBatchId}
+                      onChange={(event) => {
+                        setSelectedBatchByProduct((current) => ({
+                          ...current,
+                          [id]: event.target.value,
+                        }));
+                        setCalibrationPrinted(false);
+                        setCalibrationConfirmed(false);
+                      }}
+                      aria-label={`Batch for ${item.name}`}
+                      disabled={batchLoading || batches.length === 0}
+                    >
+                      <option value="">
+                        {batches.length ? 'Select batch' : 'No available batch'}
+                      </option>
+                      {batches.map((batch) => {
+                        const batchId = batchIdOf(batch);
+                        const batchName =
+                          batch.batchNumber || batch.batchNo || `Batch ${batchId}`;
+                        return (
+                          <option key={batchId} value={batchId}>
+                            {batchName} · MRP {formatCurrency(batch.mrp)} · Sale {formatCurrency(batch.salePrice)} · Available {formatQuantity(batch.availableQuantity)} {getProductBaseUnit(item)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  <label className="barcode-label-print__copy-control">
                     Copies
                     <input
                       type="number"
@@ -1149,8 +1316,13 @@ export default function BarcodeLabelPrint({
                       onChange={(event) => handleCopyCountChange(id, event.target.value)}
                       aria-label={`Copies for ${item.name}`}
                     />
-                  </span>
-                </label>
+                  </label>
+                  {!batchLoading && batches.length === 0 && (
+                    <span className="barcode-label-print__copy-name" role="status">
+                      No available, unexpired batch
+                    </span>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -1160,6 +1332,16 @@ export default function BarcodeLabelPrint({
       {loading && (
         <div role="status" className="barcode-label-print__message">
           Preparing saved product barcodes…
+        </div>
+      )}
+      {batchLoading && (
+        <div role="status" className="barcode-label-print__message">
+          Loading available product batches…
+        </div>
+      )}
+      {batchError && (
+        <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+          {batchError}
         </div>
       )}
       {error && (
@@ -1185,7 +1367,7 @@ export default function BarcodeLabelPrint({
       )}
       {preparedProducts.length > 0 && preparedProducts.length < LABELS_PER_ROW && (
         <div className="barcode-label-print__message">
-          The calibration test needs four different products in one row. Select at least four products to enable it.
+          A calibration row needs four different products. Jobs with fewer products can print directly without calibration.
         </div>
       )}
       {calibrationPrinted && (
@@ -1243,12 +1425,17 @@ export default function BarcodeLabelPrint({
                 }
                 const { product: item, key } = entry;
                 const barcode = String(item.barcode);
-                const mrp = item.MRP ?? item.mrp;
-                const sellingPrice = item.sellingPrice ?? item.salesPrice;
-                const discountedSellingPrice =
-                  sellingPrice === null || sellingPrice === undefined
-                    ? null
-                    : getDiscountedSalesPrice(item);
+                const selectedBatch = selectedBatchForProduct(item);
+                const mrp = selectedBatch?.mrp ?? item.MRP ?? item.mrp;
+                const sellingPrice =
+                  selectedBatch?.salePrice ??
+                  item.sellingPrice ??
+                  item.salesPrice;
+                const actualSellingPrice = splitGstPrice(
+                  sellingPrice,
+                  selectedBatch?.sellingPriceType || item.sellingPriceType,
+                  selectedBatch?.gstPercentage ?? item.taxRate ?? 0,
+                )?.total;
                 return (
                   <div
                     className="barcode-label"
@@ -1307,9 +1494,9 @@ export default function BarcodeLabelPrint({
                       className="barcode-label__selling-price"
                       ref={(element) => fitBarcodeLabelText(element, 6, 4.5)}
                     >
-                      RS : {discountedSellingPrice === null
-                        ? '—'
-                        : `${formatCurrency(discountedSellingPrice)}/-`}
+                      RS : {Number.isFinite(actualSellingPrice)
+                        ? `${formatCurrency(actualSellingPrice)}/-`
+                        : '—'}
                     </div>
                   </div>
                 );
@@ -1376,7 +1563,9 @@ export default function BarcodeLabelPrint({
         <p className="barcode-label-print__action-note">
           {calibrationConfirmed
             ? 'Calibration verified. Bulk printing is ready.'
-            : 'Print and verify one calibration row before bulk printing.'}
+            : calibrationRequired
+              ? 'Print and verify one calibration row before bulk printing.'
+              : 'Calibration is unavailable for fewer than four products; printing can proceed directly.'}
         </p>
         <div className="barcode-label-print__action-buttons">
           <Button variant="secondary" onClick={onClose}>Close</Button>
@@ -1392,7 +1581,11 @@ export default function BarcodeLabelPrint({
             variant="primary"
             icon={<FiPrinter />}
             onClick={() => handlePrint()}
-            disabled={!canPrint || !calibrationConfirmed || printing}
+            disabled={
+              !canPrint ||
+              (calibrationRequired && !calibrationConfirmed) ||
+              printing
+            }
           >
             {printing ? 'Sending…' : 'Print All Labels'}
           </Button>

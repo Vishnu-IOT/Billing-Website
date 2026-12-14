@@ -4,6 +4,14 @@ This guide describes the current end-to-end inventory flow across the
 BillFlow frontend and backend. It documents implemented behavior, including
 limitations that affect how warehouse quantities should be interpreted.
 
+> **Current frontend navigation note:** the main `#inventory` route currently
+> renders `ProductInventoryHub.js` (product setup, batch/product views, and
+> packing). The separate `InventoryHub.js` component described in the
+> warehouse-specific UI steps below is not mounted from the main app route.
+> Warehouse, transfer, reconciliation, and warehouse-ledger behavior described
+> here is backend/source capability, not a currently reachable main-menu
+> workflow.
+
 ## Warehouse inventory upgrade status
 
 The warehouse-scoped inventory foundation is behind a company-level feature

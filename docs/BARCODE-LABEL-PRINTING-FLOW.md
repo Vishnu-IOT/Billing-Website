@@ -16,7 +16,7 @@ Product form
   -> save product and barcode
   -> Adjust Items: select products / open Barcode
   -> ensure each product has a saved barcode
-  -> preview labels and choose copies
+  -> choose a batch per product, review available stock, and choose copies
   -> connect QZ Tray and select the Windows printer
   -> print and verify a calibration row
   -> capture label graphics into 800 x 200 PNG row images
@@ -156,11 +156,15 @@ On mount or when its input products change, its preparation effect:
 4. Refreshes the product store if new barcodes were saved.
 5. Shows the prepared products and initializes each copy count.
 6. Displays a preparation error if any product could not be prepared.
+7. Loads each product's currently available, unexpired batches. A single batch is
+   selected automatically; when multiple batches are available, the operator
+   must choose one. Batch MRP and selling price are used for that label.
 
 The initial copy count is taken from the dialog's `quantity` prop, defaults to
 one, and is capped at 100. Each product can then be set independently from 1
 through 100 copies. The generated print-label list repeats each prepared
-product according to its own copy count.
+product according to its own copy count. Copy count remains separate from the
+selected batch's available stock.
 
 Job limits:
 
@@ -180,18 +184,23 @@ For each product, the preview displays:
 - Store name, split across up to two balanced lines.
 - Product name.
 - QR code generated from the saved `barcode` string.
-- MRP.
-- Discounted selling price.
+- Selected batch MRP.
+- GST-inclusive selling price calculated from the selected batch's sale price,
+  GST rate, and the product's saved selling-price mode.
 
-The final price is computed in `getDiscountedSalesPrice` from the saved selling
-price and product discount:
+The final unit price follows the shared `splitGstPrice` calculation used for
+sales pricing. A `WITHOUT_GST` batch sale price has GST added; a `WITH_GST`
+sale price is already tax-inclusive and is not taxed again. Product discount is
+not applied to this batch price, matching the POS batch-price line.
 
 ```text
-round to 2 decimals(selling price * (1 - clamped discount percentage / 100))
+WITHOUT_GST: round to 2 decimals(sale price * (1 + GST rate / 100))
+WITH_GST: sale price
 ```
 
-The discount percentage is clamped between 0 and 100. The MRP is visually
-struck through. If a price is absent, the preview displays a dash.
+Available quantity remains visible in the batch selector but is not printed on
+the label. The MRP is visually struck through. If a price is absent, the
+preview displays a dash.
 
 The QR is rendered as an SVG using `QRCodeSVG`, error-correction level `L`,
 crisp-edge rendering, and an included quiet-zone margin. It is rasterized
@@ -283,8 +292,10 @@ It prints one copy each of the first four prepared products, regardless of
 their normal copy counts. Once QZ accepts the row, the UI asks the operator to
 physically verify the four-column order, label size, row pitch, and QR scans.
 Calibration and production rows print without a label outline.
-The operator must check the confirmation box before **Print All Labels** is
-enabled.
+For jobs with four or more distinct products, the operator must check the
+confirmation box before **Print All Labels** is enabled. Smaller jobs can be
+sent directly with **Print All Labels**; the calibration-row button remains
+disabled because it requires four distinct products.
 
 Calibration is important because preview dimensions and QZ acceptance cannot
 verify the printer's loaded media, driver configuration, feed calibration, or
@@ -313,12 +324,12 @@ The production label path is implemented by `src/utils/prn4Epl.js`.
 | Vertical gap | 25 dots (about 3.1 mm) |
 | Row pitch | 225 dots (about 28.2 mm) |
 | QR target | 87 × 87 dots |
-| QR top-left | 57, 50 dots within each label |
-| Border | 1 dot, 8-dot corner radius |
+| QR top-left | 57, 38 dots within each label |
+| Border | None |
 
-The preview positions are store baselines at 36 and 56 dots, QR at (57, 50),
-product name at baseline 143, MRP at baseline 163, and selling price at
-baseline 182. Text boxes use nearly the full label width. The preview shrinks
+The preview positions are store baselines at 22 and 40 dots, QR at (57, 38),
+product name at baseline 137, MRP at baseline 157, and selling price at
+baseline 176. Text boxes use nearly the full label width. The preview shrinks
 overflowing text to its configured minimum size; the raster output keeps the
 same compact type sizes and scales long strings to fit its centered text bounds.
 
@@ -328,7 +339,7 @@ transparent, while its four-module quiet zone is retained and blends into the
 opaque white label background. The final row PNG therefore has white stock,
 black text, QR modules, and boundaries without a separate QR tile.
 
-Store text uses 15-dot type, product text 14-dot type, MRP 13-dot type, and
+Store text uses 15-dot type, product text 14-dot type, MRP 14-dot type, and
 selling price 16-dot type. Serif store text and bold sans-serif product/price
 text match the preview. All text is centered; store and product names are
 uppercased, and the MRP value is struck through.
@@ -392,7 +403,7 @@ printed. Confirm output at the device.
 | Generate candidate product barcode | Backend `utils/productBarcode.js` |
 | Validate and save product barcode | Backend product controller and database |
 | Persist missing legacy barcode before printing | Backend `PUT /api/products/barcode/:id` |
-| Choose products, copies, store name, and preview | React product table and label dialog |
+| Choose products, batches, copies, store name, and preview | React product table and label dialog |
 | Render QR and label text | Browser (`qrcode.react`, DOM, `html2canvas`) |
 | Compose PNG row and PRN4 layout | Browser `src/utils/prn4Epl.js` |
 | Discover Windows printers | Local QZ Tray service |
@@ -427,7 +438,7 @@ stock quantities.
 | --- | --- |
 | `src/features/products/ProductTable.js`: `openBarcodePrint`, `toggleBarcodeProduct`, `togglePageBarcodeProducts` | Opens the dialog, tracks selected IDs, and selects visible-page products. |
 | `src/components/shared/BarcodeLabelPrint.js`: `productIdOf`, `readSavedProduct`, `getStoreNameLines` | Normalizes IDs, validates ensure-barcode responses, and splits store name. |
-| `BarcodeLabelPrint`: product-preparation effect, copy/row calculations | Reuses saved barcodes or persists missing ones; refreshes products; builds per-product copies and four-label preview rows. |
+| `BarcodeLabelPrint`: product/batch preparation effects, copy/row calculations | Reuses saved barcodes or persists missing ones; loads eligible batches and batch pricing; builds per-product copies and four-label preview rows. |
 | `BarcodeLabelPrint`: `handleCopyCountChange`, `handleConnectQZ`, `handlePrinterChange` | Manages quantities, QZ discovery, printer persistence, and calibration reset. |
 | `BarcodeLabelPrint`: `handlePrintTsplTest`, `handlePreviewPng`, `handlePrint` | Sends the text-only TSPL test, previews the development calibration PNG, or submits PRN4/EPL product rows. |
 | `src/api/products.js`: `generateProductBarcodeAPI`, `ensureProductBarcodeAPI` | Calls barcode candidate and ensure endpoints. |

@@ -1,33 +1,61 @@
-# How to Add an Offer
+# Offers and Promotions Workflow
 
-## Current limitation
+The current frontend includes an **Offers** page for regular offer setup. Offer
+eligibility and final pricing are still validated by the backend at POS
+checkout. Campaign endpoints exist in the backend, but campaign setup is not
+exposed as a page in the current frontend navigation.
 
-There is no Offers or Promotions page in the frontend, and the supplied backend API documentation does not describe an offer-creation endpoint or another supported offer-administration process. This frontend therefore cannot create, edit, activate, or delete offers today.
+## Create or edit an offer
 
-Do not add an offer by changing the POS cart, browser storage, product prices, or sale request. The backend is responsible for promotion eligibility, campaign priority, gift quantities, pricing, and stock allocation. Do not write directly to a database unless the backend owner provides an approved procedure and schema.
+1. Open **Offers** from the navigation and click **New offer**.
+2. Enter an offer name and choose an offer type:
+   `BUY_X_GET_Y_FREE`, `BUY_X_GET_Y_FREE_FIXED`, `BUY_N_GET_M_FREE`,
+   `PERCENTAGE_DISCOUNT`, `FLAT_DISCOUNT`, `SPECIAL_PRICE`, or `FREE_GIFT`.
+3. Choose whether it applies to a product or category, then select the target.
+   For a product offer, optionally select eligible batches. Leaving batches
+   empty means there is no batch restriction.
+4. Fill the fields shown for the selected type. Quantity offers ask for paid
+   and free quantities; a free-gift offer asks for its qualifying quantity,
+   gift quantity, and gift product; discount and special-price offers ask for
+   their corresponding amount.
+5. Choose the eligible bill type (`Both`, `B2C`, or `B2B`), priority, optional
+   start/end dates, and whether the offer should be active immediately.
+6. Click **Create offer**. To modify an existing offer, click its edit action
+   and choose **Save changes**.
 
-## What to ask the backend owner
+The form checks required target and type-specific values and prevents an end
+date earlier than the start date. The backend remains authoritative for
+additional validation and checkout eligibility.
 
-Ask for the supported offer setup method and the API contract or admin workflow. It must define:
+## Manage an existing offer
 
-- How an offer is listed, created, edited, activated, deactivated, and deleted.
-- Which product or category is eligible, the bill type, and the validity dates.
-- The exact fields required for each offer type and for same-product or different-product gifts.
-- How festival campaign priority and per-product offer rules are configured.
-- How the backend returns offer name, discount, paid/free/total quantity, gift product, and gift batch allocation on a saved sale.
+- Search by offer name, target product/category, or offer type.
+- Click **Refresh** to reload the list.
+- Click **Activate** or **Deactivate** to change whether checkout may use it.
+- Click **Archive** and confirm to remove it from active offer management.
+  Archiving does not rewrite saved sale history.
 
-The backend documentation lists these offer types: `BUY_X_GET_Y_FREE`, `BUY_X_GET_Y_FREE_FIXED`, `BUY_N_GET_M_FREE`, `PERCENTAGE_DISCOUNT`, `FLAT_DISCOUNT`, and `SPECIAL_PRICE`. It does not document the request fields for creating them.
+## Use an offer at checkout
 
-## Using an offer at checkout
+1. In POS, add the qualifying catalog product and choose the correct batch
+   when batch allocation is required.
+2. Enter the paid quantity. Do not manually add free quantities that the offer
+   should provide.
+3. Review the offer preview shown on the cart line. The preview is indicative;
+   the backend rechecks eligibility and final totals when saving the sale.
+4. Complete checkout and verify the saved invoice/receipt contains the
+   promotion result.
 
-Once the backend owner confirms that an offer is configured and active:
+An offer may not apply if it is inactive, outside its date range, for another
+bill type, targets another product/category/batch, or its quantity threshold
+is not met. If the saved sale does not show the expected offer, verify those
+conditions and the backend response rather than editing the cart or sale
+payload manually.
 
-1. In POS, scan or search for the qualifying product.
-2. Select the sale batch and enter the quantity the customer is paying for. Do not add free units manually.
-3. Submit the sale using the existing `POST /api/sales/add-sales` workflow.
-4. Let the backend validate the offer and determine campaign priority, discount, gift lines, and stock allocation.
-5. Check the saved invoice/receipt for promotion and gift details returned by the backend. If the promotion is absent, ask the backend owner to verify the offer's active dates, eligibility, bill type, and returned sale fields.
+## Implementation references
 
-## Frontend integration once the contract exists
-
-After the backend contract is available, the offer-management workflow can be added to the frontend using the existing Axios client and authenticated API pattern. Use the documented methods, paths, request fields, and response fields exactly. Add the relevant offer form and list, loading and error states, validation, status confirmation, and tests. Keep promotion calculations on the backend; POS should display the saved backend result rather than calculate eligibility locally.
+- Frontend offer list and form: `src/features/promotions/Offers.js`
+- Frontend offer requests and POS preview: `src/api/promotions.js`
+- Backend offer and campaign routes: `routes/promotionRoutes.js`
+- Backend offer validation and promotion application:
+  `mysql-controllers/promotionController.js`

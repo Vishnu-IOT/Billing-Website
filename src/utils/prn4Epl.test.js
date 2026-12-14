@@ -135,10 +135,11 @@ describe('PRN4 EPL generation', () => {
         storeSecond: { baseline: 40, font: '500 15px Georgia, "Times New Roman", serif' },
         product: { font: '600 14px "Arial Black", Arial, Helvetica, sans-serif' },
         mrp: {
+          baseline: 157,
           font: '600 14px Arial, Helvetica, sans-serif',
           fontSize: 14,
         },
-        price: { font: '600 16px "Arial Black", Arial, Helvetica, sans-serif' },
+        price: { baseline: 176, font: '600 16px "Arial Black", Arial, Helvetica, sans-serif' },
       },
     });
     expect(PRN4_HEADER).toBe('I8,A\r\nq800\r\nO\r\nJF\r\nZT\r\nQ200,25\r\nN\r\n');

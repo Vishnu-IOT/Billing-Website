@@ -12,6 +12,7 @@ import {
   selectBarcodePrinter,
 } from '../../services/qzBarcodePrintService';
 import { renderPrn4EplRows } from '../../utils/prn4Epl';
+import { loadBatchesCached } from '../../utils/productBatchCache';
 import BarcodeLabelPrint, { fitBarcodeLabelText } from './BarcodeLabelPrint';
 
 jest.mock('qrcode.react', () => {
@@ -30,6 +31,10 @@ jest.mock('qrcode.react', () => {
 
 jest.mock('../../api/products', () => ({
   ensureProductBarcodeAPI: jest.fn(),
+}));
+
+jest.mock('../../utils/productBatchCache', () => ({
+  loadBatchesCached: jest.fn(),
 }));
 
 jest.mock('../../services/qzBarcodePrintService', () => ({
@@ -65,6 +70,13 @@ describe('BarcodeLabelPrint', () => {
     });
     getSelectedBarcodePrinter.mockReturnValue('');
     selectBarcodePrinter.mockImplementation((printerName) => printerName);
+    loadBatchesCached.mockImplementation(async (productId) => ({
+      data: [{
+        id: `batch-${productId}`,
+        batchNumber: `LOT-${productId}`,
+        availableQuantity: 10,
+      }],
+    }));
     printBarcodeLabels.mockImplementation(async ({ labels }) => ({
       labelsQueued: labels,
       status: 'submitted',
@@ -140,7 +152,61 @@ describe('BarcodeLabelPrint', () => {
     expect(previewStyles).toContain('border-radius: 0;');
     expect(container.textContent).toContain('SHREE KAMACHI');
     expect(container.textContent).toContain('AMMAN STORE');
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: 'Batch for Sugar 1kg' }))
+        .toHaveTextContent('Available 10 PCS');
+    });
+    expect(container.querySelector('.barcode-label__batch-stock')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Print Calibration Row' })).toBeDisabled();
+  });
+
+  test('requires choosing among multiple batches and previews the selected batch prices', async () => {
+    loadBatchesCached.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'batch-old',
+          batchNumber: 'LOT-OLD',
+          MRP: 100,
+          salePrice: 90,
+          availableQuantity: 5,
+        },
+        {
+          id: 'batch-new',
+          batchNumber: 'LOT-NEW',
+          MRP: 200,
+          salePrice: 180,
+          availableQuantity: 2,
+        },
+      ],
+    });
+    const { container } = render(
+      <BarcodeLabelPrint
+        product={{
+          id: 8,
+          name: 'Knife',
+          barcode: '10000000000008',
+          MRP: 75,
+          salesPrice: 70,
+        }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    const batchSelect = await screen.findByRole('combobox', {
+      name: 'Batch for Knife',
+    });
+    expect(batchSelect).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Print All Labels' })).toBeDisabled();
+
+    fireEvent.change(batchSelect, { target: { value: 'batch-new' } });
+    expect(batchSelect).toHaveTextContent('Available 2 PCS');
+    expect(container.querySelector('.barcode-label__batch-stock')).not.toBeInTheDocument();
+    expect(container.querySelector('.barcode-label__mrp'))
+      .toHaveTextContent('₹200.00');
+    expect(container.querySelector('.barcode-label__selling-price'))
+      .toHaveTextContent('₹180.00');
+    expect(screen.getByRole('button', { name: 'Print All Labels' })).toBeEnabled();
   });
 
   test('organizes the print flow into a summary, setup, quantity, and preview', async () => {
@@ -263,6 +329,39 @@ describe('BarcodeLabelPrint', () => {
     );
   });
 
+  test('prints a single selected product directly without requiring a calibration row', async () => {
+    render(
+      <BarcodeLabelPrint
+        product={{ id: 8, name: 'Soap', barcode: '10000000000008' }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    const printButton = await screen.findByRole('button', {
+      name: 'Print All Labels',
+    });
+    expect(screen.getByRole('button', { name: 'Print Calibration Row' }))
+      .toBeDisabled();
+    expect(printButton).toBeEnabled();
+
+    fireEvent.click(printButton);
+    await waitFor(() => {
+      expect(renderPrn4EplRows).toHaveBeenCalledWith(
+        [expect.objectContaining({ productId: '8' })],
+        expect.any(Map),
+      );
+      expect(printBarcodeLabels).toHaveBeenCalledWith({
+        imageBase64: 'iVBORw0KGgo=',
+        labels: 1,
+        printerName: 'TVS LP 46 NEO',
+      });
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '1 PRN4 labels submitted to QZ Tray for TVS LP 46 NEO. Physical output is not yet verified.',
+    );
+  });
+
   test('connects to QZ Tray, discovers printers, and selects the configured label printer', async () => {
     render(
       <BarcodeLabelPrint
@@ -363,7 +462,17 @@ describe('BarcodeLabelPrint', () => {
     expect(printBarcodeLabels).not.toHaveBeenCalled();
   });
 
-  test('shows the sales price after applying the product discount', async () => {
+  test('shows the selected batch selling price with GST included, without applying a product discount', async () => {
+    loadBatchesCached.mockResolvedValueOnce({
+      data: [{
+        id: 'batch-gst-exclusive',
+        batchNumber: 'LOT-GST',
+        MRP: 120,
+        salePrice: 100,
+        gstPercentage: 18,
+        availableQuantity: 4,
+      }],
+    });
     const { container } = render(
       <BarcodeLabelPrint
         product={{
@@ -371,6 +480,8 @@ describe('BarcodeLabelPrint', () => {
           name: 'Discounted Soap',
           barcode: '10000000000008',
           salesPrice: 100,
+          sellingPriceType: 'WITHOUT_GST',
+          taxRate: 18,
           discount: 10,
         }}
         companyName="SHREE KAMACHI AMMAN STORE"
@@ -379,7 +490,38 @@ describe('BarcodeLabelPrint', () => {
 
     await waitFor(() => {
       expect(container.querySelector('.barcode-label__selling-price'))
-        .toHaveTextContent('RS : ₹90.00/-');
+        .toHaveTextContent('RS : ₹118.00/-');
+    });
+  });
+
+  test('does not add GST twice when the selected batch price already includes GST', async () => {
+    loadBatchesCached.mockResolvedValueOnce({
+      data: [{
+        id: 'batch-gst-inclusive',
+        batchNumber: 'LOT-INCLUSIVE',
+        MRP: 120,
+        salePrice: 118,
+        gstPercentage: 18,
+        sellingPriceType: 'WITH_GST',
+        availableQuantity: 4,
+      }],
+    });
+    const { container } = render(
+      <BarcodeLabelPrint
+        product={{
+          id: 9,
+          name: 'GST Inclusive Soap',
+          barcode: '10000000000009',
+          sellingPriceType: 'WITH_GST',
+          taxRate: 18,
+        }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.barcode-label__selling-price'))
+        .toHaveTextContent('RS : ₹118.00/-');
     });
   });
 
