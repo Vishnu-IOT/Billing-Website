@@ -163,16 +163,22 @@ export function calcQuickSaleItemRow(item) {
   };
 }
 
-function getPurchaseQuantity(item) {
+function getInvoiceQuantity(item) {
   const quantity = toFloat(item.quantity);
   return item.unitType === 'WEIGHT' && item.quantityUnit === 'GRAM'
     ? normalizeWeightQuantity(quantity, item.quantityUnit)
     : quantity;
 }
 
-function getBackendPurchaseBase(price, quantity, taxRate) {
-  const unitBase = round2(price / (1 + taxRate / 100));
+function getBackendBaseAmount(price, quantity, taxRate, priceType) {
+  const unitBase = normalizePriceType(priceType) === PRICE_TYPE.WITH_GST
+    ? round2(price / (1 + taxRate / 100))
+    : round2(price);
   return round2(unitBase * quantity);
+}
+
+function getBackendPurchaseBase(price, quantity, taxRate) {
+  return getBackendBaseAmount(price, quantity, taxRate, PRICE_TYPE.WITH_GST);
 }
 
 function findTaxableAmountForInclusiveTotal(total, taxRate) {
@@ -217,7 +223,7 @@ export function calcPurchaseRowFromFinalAmount(item, finalAmount) {
   }
 
   const total = round2(amount);
-  const quantity = getPurchaseQuantity(item);
+  const quantity = getInvoiceQuantity(item);
   const taxRate = toFloat(item.taxRate);
   const discountPercent = Math.min(
     Math.max(toFloat(item.discountPercent), 0),
@@ -282,6 +288,117 @@ export function calcPurchaseRowFromFinalAmount(item, finalAmount) {
     priceType: PRICE_TYPE.WITH_GST,
     purchaseCalculationMode: 'FINAL_AMOUNT',
     purchaseFinalAmount: amountText,
+    unitBaseRate: round2(baseBeforeDiscount / quantity),
+    baseAmount: baseBeforeDiscount,
+    discountAmount,
+    afterDiscount: taxable.base,
+    taxAmount: taxable.tax,
+    netRate: round2(total / quantity),
+    total,
+  };
+}
+
+export function calcSalesRowFromFinalAmount(item, finalAmount) {
+  const amountText = String(finalAmount ?? '').trim();
+  const amount = Number(amountText);
+  if (!amountText || !Number.isFinite(amount) || amount < 0) {
+    return {
+      ...calcItemRow(item),
+      salesCalculationMode: 'FINAL_AMOUNT',
+      salesFinalAmount: amountText,
+    };
+  }
+
+  const total = round2(amount);
+  const quantity = getInvoiceQuantity(item);
+  const taxRate = toFloat(item.taxRate);
+  const discountPercent = Math.min(
+    Math.max(toFloat(item.discountPercent), 0),
+    100,
+  );
+  const priceType = normalizePriceType(item.priceType);
+  const taxable = findTaxableAmountForInclusiveTotal(total, taxRate);
+
+  if (!taxable || quantity <= 0) {
+    return {
+      ...calcItemRow(item),
+      salesCalculationMode: 'FINAL_AMOUNT',
+      salesFinalAmount: amountText,
+    };
+  }
+
+  const discountFactor = discountPercent < 100
+    ? 1 - discountPercent / 100
+    : 1;
+  const gstMultiplier =
+    priceType === PRICE_TYPE.WITH_GST ? 1 + taxRate / 100 : 1;
+  const minUnitBase = Math.ceil(
+    (taxable.base / (quantity * discountFactor)) * 100,
+  ) / 100;
+  let rate = round2(minUnitBase * gstMultiplier);
+  let baseBeforeDiscount = getBackendBaseAmount(
+    rate,
+    quantity,
+    taxRate,
+    priceType,
+  );
+
+  for (
+    let attempt = 0;
+    baseBeforeDiscount < taxable.base && attempt < 4;
+    attempt += 1
+  ) {
+    rate = round2(rate + 0.01);
+    baseBeforeDiscount = getBackendBaseAmount(
+      rate,
+      quantity,
+      taxRate,
+      priceType,
+    );
+  }
+  if (
+    priceType === PRICE_TYPE.WITH_GST &&
+    baseBeforeDiscount === taxable.base &&
+    round2(rate * quantity) !== total
+  ) {
+    const minUnitBase =
+      Math.ceil(((taxable.base + 0.005) / quantity) * 100) / 100;
+    rate = Math.max(
+      round2(rate + 0.01),
+      round2(Math.ceil(minUnitBase * (1 + taxRate / 100) * 100) / 100),
+    );
+    baseBeforeDiscount = getBackendBaseAmount(
+      rate,
+      quantity,
+      taxRate,
+      priceType,
+    );
+    for (
+      let attempt = 0;
+      baseBeforeDiscount <= taxable.base && attempt < 4;
+      attempt += 1
+    ) {
+      rate = round2(rate + 0.01);
+      baseBeforeDiscount = getBackendBaseAmount(
+        rate,
+        quantity,
+        taxRate,
+        priceType,
+      );
+    }
+  }
+  if (baseBeforeDiscount < taxable.base) {
+    throw new Error('Unable to represent the entered sales amount at this quantity.');
+  }
+
+  const discountAmount = round2(baseBeforeDiscount - taxable.base);
+  return {
+    ...item,
+    discountPercent,
+    priceType,
+    price: rate,
+    salesCalculationMode: 'FINAL_AMOUNT',
+    salesFinalAmount: amountText,
     unitBaseRate: round2(baseBeforeDiscount / quantity),
     baseAmount: baseBeforeDiscount,
     discountAmount,
@@ -911,7 +1028,12 @@ export function filterPurchaseBillItems(items, products = [], query = '') {
  * Purchase lines send their entered rate and discounts; sales lines use saved
  * product pricing unless they have a one-off override.
  */
-function buildBillItems(validItems, products, side) {
+function buildBillItems(
+  validItems,
+  products,
+  side,
+  { persistSalesPrice = false } = {},
+) {
   return validItems.map((item) => {
     const product = findProduct(products, item.productId);
     if (side === 'purchase') {
@@ -961,6 +1083,16 @@ function buildBillItems(validItems, products, side) {
       ...(side === 'sales' && item.priceType
         ? { priceType: item.priceType }
         : {}),
+      ...(side === 'sales' &&
+        persistSalesPrice &&
+        item.salesCalculationMode === 'FINAL_AMOUNT' && {
+          discountAmount: Number(item.discountAmount) || 0,
+        }),
+      ...(side === 'sales' &&
+        persistSalesPrice &&
+        item.price !== undefined &&
+        item.price !== null &&
+        item.price !== '' && { price: Number(item.price) }),
       ...(side === 'sales' && Array.isArray(item.batchAllocations) && {
         batchAllocations: item.batchAllocations.map((allocation) => ({
           batchId: Number(allocation.batchId),
@@ -969,7 +1101,9 @@ function buildBillItems(validItems, products, side) {
         priceGroupKey: item.priceGroupKey,
         priceGroup: item.priceGroup,
       }),
-      ...(!item.productBatchId && !item.priceGroupKey &&
+      ...(!persistSalesPrice &&
+        !item.productBatchId &&
+        !item.priceGroupKey &&
         buildItemPriceOverrides(item, product, side)),
     };
   });
@@ -995,6 +1129,7 @@ export function buildSaleBillPayload({
   validItems,
   partyId,
   products = [],
+  billType,
 }) {
   const gd = resolveGlobalDiscount(
     validItems,
@@ -1037,6 +1172,7 @@ export function buildSaleBillPayload({
         ),
       products,
       'sales',
+      { persistSalesPrice: billType === 'B2B' },
     ),
     quickSaleItems,
   };
@@ -1176,15 +1312,10 @@ export function createEmptyItem() {
   };
 }
 
-export function addScannedPurchaseProduct(
-  items,
-  products,
-  product,
-  updateItemField,
-) {
+function addScannedInvoiceProduct(items, products, product, updateItemField, side) {
   const productId = String(product?.id || product?._id || '');
   if (!productId) {
-    throw new Error('A product is required to add a scanned purchase item');
+    throw new Error(`A product is required to add a scanned ${side} item`);
   }
   const calculationProducts = products.some(
     (candidate) => String(candidate.id || candidate._id) === productId,
@@ -1198,7 +1329,9 @@ export function addScannedPurchaseProduct(
       !String(item.batchNumber || '').trim() &&
       !item.mfgDate &&
       !item.expiryDate &&
-      item.purchaseCalculationMode !== 'FINAL_AMOUNT',
+      (side === 'purchase'
+        ? item.purchaseCalculationMode !== 'FINAL_AMOUNT'
+        : !item.priceGroupKey && !Array.isArray(item.batchAllocations)),
   );
   if (mergeIndex >= 0) {
     const quantity = Number(items[mergeIndex].quantity) || 0;
@@ -1209,7 +1342,7 @@ export function addScannedPurchaseProduct(
         mergeIndex,
         'quantity',
         quantity + 1,
-        'purchase',
+        side,
       ),
       merged: true,
     };
@@ -1230,8 +1363,33 @@ export function addScannedPurchaseProduct(
       targetIndex,
       'productId',
       productId,
-      'purchase',
+      side,
     ),
     merged: false,
   };
+}
+
+export function addScannedPurchaseProduct(
+  items,
+  products,
+  product,
+  updateItemField,
+) {
+  return addScannedInvoiceProduct(
+    items,
+    products,
+    product,
+    updateItemField,
+    'purchase',
+  );
+}
+
+export function addScannedSaleProduct(items, products, product, updateItemField) {
+  return addScannedInvoiceProduct(
+    items,
+    products,
+    product,
+    updateItemField,
+    'sales',
+  );
 }

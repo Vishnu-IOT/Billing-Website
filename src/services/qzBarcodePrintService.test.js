@@ -123,6 +123,7 @@ describe('qzBarcodePrintService', () => {
           x: 0,
           y: 0,
           quantization: 'luma',
+          threshold: 140,
         },
       },
       'P1\r\n',

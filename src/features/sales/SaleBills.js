@@ -16,16 +16,15 @@ import { useToast } from "../../hooks/useToast";
 import { formatCurrency } from "../../utils/currency";
 import { formatDate } from "../../utils/date";
 import { matchesSaleBillSearch } from "../../utils/saleBillSearch";
+import {
+  getBillPayableAmount,
+  summarizeSaleBills,
+} from "../../utils/saleBillSummary";
 import { ToastContainer } from "../../components/ui";
 import SaleBillForm from "./SaleBillForm";
 import BillPreview from "../billing/BillPreview";
 import ShareDocumentModal from "../../components/shared/ShareDocumentModal";
 import "../../styles/bills.css";
-
-const getBillPayableAmount = (bill) => {
-  const payable = Number(bill?.finalPayableAmount);
-  return Number.isFinite(payable) ? payable : Number(bill?.totalAmount) || 0;
-};
 
 const hasBillRedemptions = (bill) =>
   Number(bill?.returnCreditAmount || 0) > 0 ||
@@ -180,13 +179,8 @@ export default function SaleBills({ searchParams }) {
   //   };
   // }, [page, hasMore, loadingMore, filter, dateRange]);
 
-  const totalSales = saleBills.reduce(
-    (s, b) => s + getBillPayableAmount(b),
-    0,
-  );
-  const unpaidCount = saleBills.filter(
-    (b) => b.paymentStatus?.toLowerCase() === "unpaid",
-  ).length;
+  const { totalSales, unpaidCount, invoiceCount } =
+    summarizeSaleBills(saleBills);
 
   async function applyFilter() {
     await loadBills(filter, dateRange);
@@ -342,7 +336,7 @@ export default function SaleBills({ searchParams }) {
           value={formatCurrency(totalSales)}
           icon="📊"
           color="blue"
-          sub={`${saleBills.length} invoices`}
+          sub={`${invoiceCount} invoices`}
         />
         <StatCard
           label="Pending"

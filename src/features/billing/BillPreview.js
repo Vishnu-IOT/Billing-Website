@@ -31,14 +31,6 @@ import "./invoices/templates/B2BInvoiceTemplate.css";
 import ThermalInvoice from "./invoices/ThermalInvoice";
 import html2pdf from "html2pdf.js";
 import useBillTemplateStore from "../../store/billTemplateStore";
-import { returnSaleItemAPI } from "../../api/sales";
-import { refreshProductsAfterInventoryChange } from "../../store/refreshProductsAfterInventoryChange";
-import {
-  formatQuantity,
-  getReadableQuantity,
-  isWeightProduct,
-  normalizeWeightQuantity,
-} from "../../utils/quantityUnits";
 
 export default function BillPreview({ bill, billType = "SALE", onBack }) {
   const companies = useAppStore((s) => s.companies);
@@ -49,15 +41,6 @@ export default function BillPreview({ bill, billType = "SALE", onBack }) {
   const [invoiceData, setInvoiceData] = useState(null); // { invoice, company }
   const [loadingFinancials, setLoadingFinancials] = useState(false);
   const [companyFinancials, setCompanyFinancials] = useState({});
-  const [returnItem, setReturnItem] = useState(null);
-  const [returnQuantity, setReturnQuantity] = useState("");
-  const [returnUnit, setReturnUnit] = useState("KG");
-  const [returnReason, setReturnReason] = useState("");
-  const [returnKey, setReturnKey] = useState("");
-  const [returning, setReturning] = useState(false);
-  const [returnResult, setReturnResult] = useState(null);
-  const [pendingReturn, setPendingReturn] = useState(null);
-  const pendingReturnsRef = useRef(new Map());
 
   const isSale = billType === "SALE";
   const isB2B = bill.bill_type === "B2B";
@@ -187,81 +170,6 @@ export default function BillPreview({ bill, billType = "SALE", onBack }) {
     }
   }
 
-  function openReturn(item) {
-    const itemId = String(item.id || item.saleItemId);
-    const pending = pendingReturnsRef.current.get(itemId);
-    if (pending) {
-      setReturnKey(pending.key);
-      setReturnQuantity(String(pending.request.quantity));
-      setReturnUnit(pending.request.quantityUnit);
-      setReturnReason(pending.request.reason);
-      setPendingReturn(pending);
-    } else {
-      const key =
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `weight-return-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setReturnKey(key);
-      setReturnQuantity("");
-      const unit = isWeightProduct(item)
-        ? item.quantityUnit || "KG"
-        : item.quantityUnit || item.Product?.baseUnit || item.unit || "PCS";
-      setReturnUnit(unit);
-      setReturnReason("");
-      setPendingReturn(null);
-    }
-    setReturnItem(item);
-    setReturnResult(null);
-  }
-
-  async function submitWeightReturn(event) {
-    event.preventDefault();
-    const quantity = Number(returnQuantity);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      toast.error("Enter a return quantity greater than zero");
-      return;
-    }
-
-    const itemId = String(returnItem.id || returnItem.saleItemId);
-    const pending =
-      pendingReturnsRef.current.get(itemId) || {
-        key: returnKey,
-        request: {
-          saleItemId: returnItem.id || returnItem.saleItemId,
-          quantity,
-          quantityUnit: returnUnit,
-          reason: returnReason.trim(),
-          idempotencyKey: returnKey,
-        },
-      };
-    if (!pendingReturnsRef.current.has(itemId)) {
-      pendingReturnsRef.current.set(itemId, pending);
-    }
-    setPendingReturn(pending);
-    setReturning(true);
-    try {
-      const response = await returnSaleItemAPI(
-        bill.id || bill._id,
-        pending.request,
-        pending.key,
-      );
-      const result = response?.data || response;
-      setReturnResult(result);
-      pendingReturnsRef.current.delete(itemId);
-      toast.success("Inventory return recorded");
-      try {
-        await refreshProductsAfterInventoryChange("Inventory return");
-      } catch (error) {
-        console.error("Weight return succeeded, but inventory refresh failed:", error);
-        toast.error("Return recorded, but inventory could not be refreshed");
-      }
-    } catch (error) {
-      toast.error(error.message || "Failed to record inventory return");
-    } finally {
-      setReturning(false);
-    }
-  }
-
   const invoiceLabel = isB2B
     ? "TAX INVOICE"
     : isSale
@@ -278,143 +186,6 @@ export default function BillPreview({ bill, billType = "SALE", onBack }) {
     <div
       style={{ display: "flex", flexDirection: "column", gap: "var(--sp-5)" }}
     >
-      {isSale && isB2B && items.length > 0 && (
-        <section className="card" style={{ padding: "var(--sp-4)" }}>
-          <h3 style={{ margin: "0 0 var(--sp-3)" }}>Sales returns</h3>
-          <p className="text-muted" style={{ marginTop: 0 }}>
-            Returns are validated and processed by the backend against the original sale allocation.
-          </p>
-          {items.map((item) => {
-            const saleItemId = item.id || item.saleItemId;
-            return (
-              <div
-                key={saleItemId || item.productId}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "var(--sp-3)",
-                  padding: "var(--sp-2) 0",
-                }}
-              >
-                <span>
-                  {item.productName || item.Product?.name || "Product"} —{" "}
-                  {getReadableQuantity(item)}
-                  {(item.batchNumber || item.batchNo) && ` · Batch ${item.batchNumber || item.batchNo}`}
-                  {item.itemRole === "GIFT" && " · FREE GIFT"}
-                  {(Number(item.freeQuantity) > 0 || item.offerName) &&
-                    ` · Paid ${item.paidQuantity ?? item.quantity}, Free ${item.freeQuantity || 0}`}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!saleItemId}
-                  onClick={() => openReturn(item)}
-                >
-                  Return stock
-                </Button>
-              </div>
-            );
-          })}
-          {returnResult && (
-            <div className="alert alert-success" role="status">
-              Remaining returnable: {formatQuantity(returnResult.remainingReturnableQuantity)} {returnUnit}
-              {" · "}Updated stock: {formatQuantity(returnResult.stockQuantity)}
-              {returnResult.replayed ? " · Previously processed request" : ""}
-            </div>
-          )}
-        </section>
-      )}
-      {returnItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="sale-return-title"
-          className="modal-overlay"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setReturnItem(null);
-          }}
-        >
-          <form
-            className="modal"
-            onSubmit={submitWeightReturn}
-            style={{ maxWidth: 480, padding: "var(--sp-5)" }}
-          >
-            <h2 id="sale-return-title">Return sale item</h2>
-            <p>
-              {returnItem.productName || returnItem.Product?.name || "Product"} — sold{" "}
-              {getReadableQuantity(returnItem)}
-            </p>
-            <p className="text-muted">
-              The backend validates returnable quantity, restores the original batch, and applies configured financial adjustments.
-            </p>
-            <div className="form-group">
-              <label className="form-label" htmlFor="weight-return-quantity">Quantity</label>
-              <div style={{ display: "flex", gap: "var(--sp-2)" }}>
-                <input
-                  id="weight-return-quantity"
-                  className="form-input"
-                  type="number"
-                  min={isWeightProduct(returnItem) ? "0.001" : "1"}
-                  step={
-                    isWeightProduct(returnItem)
-                      ? returnUnit === "GRAM" ? "1" : "0.001"
-                      : "1"
-                  }
-                  required
-                  value={returnQuantity}
-                  disabled={!!pendingReturn}
-                  onChange={(event) => setReturnQuantity(event.target.value)}
-                />
-                {isWeightProduct(returnItem) ? (
-                  <select
-                    className="form-select"
-                    value={returnUnit}
-                    disabled={!!pendingReturn}
-                    onChange={(event) => {
-                      const nextUnit = event.target.value;
-                      const baseQuantity = normalizeWeightQuantity(
-                        returnQuantity,
-                        returnUnit,
-                      );
-                      setReturnUnit(nextUnit);
-                      setReturnQuantity(
-                        nextUnit === "GRAM"
-                          ? String(Number((baseQuantity * 1000).toFixed(3)))
-                          : String(Number(baseQuantity.toFixed(3))),
-                      );
-                    }}
-                  >
-                    <option value="GRAM">GRAM</option>
-                    <option value="KG">KG</option>
-                  </select>
-                ) : (
-                  <span className="form-input" style={{ width: 90 }}>{returnUnit}</span>
-                )}
-              </div>
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="weight-return-reason">Reason</label>
-              <input
-                id="weight-return-reason"
-                className="form-input"
-                value={returnReason}
-                disabled={!!pendingReturn}
-                onChange={(event) => setReturnReason(event.target.value)}
-                maxLength={500}
-              />
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--sp-2)" }}>
-              <Button variant="ghost" type="button" onClick={() => setReturnItem(null)}>
-                Cancel
-              </Button>
-              <Button variant="primary" type="submit" disabled={returning || !!returnResult}>
-                {returning ? "Recording..." : pendingReturn ? "Retry return" : "Record stock return"}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
       <div className="page-header">
         <div
           className="page-header__left"

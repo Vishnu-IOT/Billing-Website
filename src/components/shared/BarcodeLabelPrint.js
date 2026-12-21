@@ -25,6 +25,14 @@ const MAX_PRODUCTS_PER_JOB = 100;
 const MAX_LABELS_PER_JOB = 2000;
 const LABELS_PER_ROW = PRN4_LAYOUT.columns.length;
 const SHOW_PNG_DEBUG_TOOLS = process.env.NODE_ENV !== 'production';
+const PRN4_TEXT_COMPARISON_VARIANTS = [
+  { name: 'A (current grayscale)', options: {} },
+  { name: 'B (text threshold 127)', options: { textThreshold: 127 } },
+  {
+    name: 'C (Segoe UI, text threshold 140)',
+    options: { textThreshold: 140, typeface: 'segoe-ui' },
+  },
+];
 const dotsToMm = (dots) => Number((dots * 25.4 / PRN4_LAYOUT.dpi).toFixed(4));
 const LABEL_WIDTH_MM = dotsToMm(PRN4_LAYOUT.labelWidthDots);
 const LABEL_HEIGHT_MM = dotsToMm(PRN4_LAYOUT.labelHeightDots);
@@ -652,6 +660,9 @@ export default function BarcodeLabelPrint({
   const [debugRowBase64, setDebugRowBase64] = useState('');
   const [debugPngError, setDebugPngError] = useState('');
   const [generatingDebugPng, setGeneratingDebugPng] = useState(false);
+  const [textComparisonError, setTextComparisonError] = useState('');
+  const [textComparisonStatus, setTextComparisonStatus] = useState('');
+  const [printingTextComparison, setPrintingTextComparison] = useState(false);
   const [calibrationPrinted, setCalibrationPrinted] = useState(false);
   const [calibrationConfirmed, setCalibrationConfirmed] = useState(false);
   const labelRefs = useRef(new Map());
@@ -987,6 +998,66 @@ export default function BarcodeLabelPrint({
       );
     } finally {
       setGeneratingDebugPng(false);
+    }
+  }
+
+  async function handlePrintTextComparison() {
+    if (!qzConnected || !selectedPrinter || !barcodePrinters.includes(selectedPrinter)) {
+      setTextComparisonError('Connect to QZ Tray and select a barcode printer before printing.');
+      return;
+    }
+    if (preparedProducts.length < LABELS_PER_ROW) {
+      setTextComparisonError('Select at least four products to print the text comparison.');
+      return;
+    }
+
+    setTextComparisonError('');
+    setTextComparisonStatus('');
+    setPrintingTextComparison(true);
+    const labels = preparedProducts.slice(0, LABELS_PER_ROW).map((item) => ({
+      product: item,
+      productId: productIdOf(item),
+    }));
+    let submittedRows = 0;
+
+    try {
+      for (const variant of PRN4_TEXT_COMPARISON_VARIANTS) {
+        const rows = await renderPrn4EplRows(
+          labels,
+          labelRefs.current,
+          variant.options,
+        );
+        if (rows.length !== 1 || rows[0].labels !== LABELS_PER_ROW) {
+          throw new Error(`Could not generate comparison row ${variant.name}.`);
+        }
+
+        const result = await printBarcodeLabels({
+          imageBase64: rows[0].imageBase64,
+          labels: rows[0].labels,
+          printerName: selectedPrinter,
+        });
+        if (
+          !result ||
+          result.status !== 'submitted' ||
+          Number(result.labelsQueued) !== LABELS_PER_ROW
+        ) {
+          throw new Error(`QZ Tray did not confirm comparison row ${variant.name}.`);
+        }
+        submittedRows += 1;
+      }
+
+      setTextComparisonStatus(
+        `Rows A, B, and C submitted to ${selectedPrinter} in that order. Compare the printed text and QR codes; QR rendering is unchanged.`,
+      );
+    } catch (requestError) {
+      const partialMessage = submittedRows
+        ? `Printing stopped after ${submittedRows} of 3 rows were submitted. Verify the printer before retrying. `
+        : '';
+      setTextComparisonError(
+        `${partialMessage}${requestError.message || 'Could not print the text comparison.'}`,
+      );
+    } finally {
+      setPrintingTextComparison(false);
     }
   }
 
@@ -1530,6 +1601,20 @@ export default function BarcodeLabelPrint({
               >
                 Generate calibration PNG preview
               </Button>
+              <Button
+                variant="secondary"
+                icon={<FiPrinter />}
+                onClick={handlePrintTextComparison}
+                loading={printingTextComparison}
+                disabled={
+                  !qzConnected ||
+                  !selectedPrinter ||
+                  !barcodePrinters.includes(selectedPrinter) ||
+                  preparedProducts.length < LABELS_PER_ROW
+                }
+              >
+                Print text clarity comparison (3 rows)
+              </Button>
               {debugRowBase64 && (
                 <a
                   download="prn4-calibration-row.png"
@@ -1540,6 +1625,19 @@ export default function BarcodeLabelPrint({
                 </a>
               )}
             </div>
+            <p className="barcode-label-print__note">
+              Comparison order: A is current grayscale; B thresholds text pixels at 127; C uses Segoe UI with text threshold 140. All three use the same first four products and unchanged QR artwork.
+            </p>
+            {textComparisonError && (
+              <div role="alert" className="barcode-label-print__message barcode-label-print__error">
+                {textComparisonError}
+              </div>
+            )}
+            {textComparisonStatus && (
+              <div role="status" className="barcode-label-print__message barcode-label-print__success">
+                {textComparisonStatus}
+              </div>
+            )}
             {debugPngError && (
               <div role="alert" className="barcode-label-print__message barcode-label-print__error">
                 {debugPngError}

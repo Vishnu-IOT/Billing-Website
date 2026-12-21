@@ -55,18 +55,17 @@ export const PRN4_LAYOUT = Object.freeze({
     },
     product: {
       baseline: 137,
-      font: '600 14px "Arial Black", Arial, Helvetica, sans-serif',
+      font: '600 14px Arial, Helvetica, sans-serif',
       maxWidth: 166,
     },
     mrp: {
       baseline: 157,
-      font: '600 14px Arial, Helvetica, sans-serif',
-      fontSize: 14,
+      font: '500 14px Arial, Helvetica, sans-serif',
       maxWidth: 166,
     },
     price: {
       baseline: 176,
-      font: '600 16px "Arial Black", Arial, Helvetica, sans-serif',
+      font: '600 15px Arial, Helvetica, sans-serif',
       maxWidth: 166,
     },
   },
@@ -208,32 +207,10 @@ function drawMrpText(ctx, labelElement, spec, x) {
     .trim();
   const prefix = "MRP: ";
   const text = `${prefix}${value}`;
-  ctx.save();
-  ctx.font = spec.font;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = "#000";
-
-  const textWidth = ctx.measureText(text).width;
-  const scaleX = textWidth > spec.maxWidth ? spec.maxWidth / textWidth : 1;
-  const prefixWidth = ctx.measureText(prefix).width;
-  const valueWidth = ctx.measureText(value).width;
-  ctx.translate(x, spec.baseline);
-  ctx.scale(scaleX, 1);
-  ctx.fillText(text, 0, 0);
-
-  const valueStart = -textWidth / 2 + prefixWidth;
-  const strikeY = -spec.fontSize * 0.35;
-  ctx.strokeStyle = "#000";
-  ctx.lineWidth = 0.6;
-  ctx.beginPath();
-  ctx.moveTo(valueStart, strikeY);
-  ctx.lineTo(valueStart + valueWidth, strikeY);
-  ctx.stroke();
-  ctx.restore();
+  drawText(ctx, text, spec, x, "center");
 }
 
-async function renderLabelBitmap(label, labelElements) {
+async function renderLabelBitmap(label, labelElements, { typeface = "current" } = {}) {
   const productId = String(
     label.productId || label.product?.id || label.product?._id || "",
   );
@@ -252,7 +229,20 @@ async function renderLabelBitmap(label, labelElements) {
     await document.fonts.ready;
   }
 
-  const { labelWidthDots: W, labelHeightDots: H, text, centerX } = PRN4_LAYOUT;
+  const { labelWidthDots: W, labelHeightDots: H, centerX } = PRN4_LAYOUT;
+  const text = typeface === "segoe-ui"
+    ? {
+      ...PRN4_LAYOUT.text,
+      product: {
+        ...PRN4_LAYOUT.text.product,
+        font: '600 14px "Segoe UI", Arial, Helvetica, sans-serif',
+      },
+      price: {
+        ...PRN4_LAYOUT.text.price,
+        font: '600 15px "Segoe UI", Arial, Helvetica, sans-serif',
+      },
+    }
+    : PRN4_LAYOUT.text;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -304,11 +294,24 @@ async function renderLabelBitmap(label, labelElements) {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(textCanvas, 0, 0, W, H);
 
+  const textImage = ctx.getImageData(0, 0, W, H);
+  const textMask = new Uint8Array(W * H);
+  for (let pixel = 0; pixel < textMask.length; pixel += 1) {
+    const offset = pixel * 4;
+    if (
+      textImage.data[offset] < 255 ||
+      textImage.data[offset + 1] < 255 ||
+      textImage.data[offset + 2] < 255
+    ) {
+      textMask[pixel] = 1;
+    }
+  }
+
   const qrCanvas = await captureQr(qrElement);
   ctx.drawImage(qrCanvas, PRN4_LAYOUT.qr.x, PRN4_LAYOUT.qr.y);
 
   const image = ctx.getImageData(0, 0, W, H);
-  return { width: W, height: H, data: image.data };
+  return { width: W, height: H, data: image.data, textMask };
 }
 
 function setBlack(row, x, y) {
@@ -320,16 +323,41 @@ function setBlack(row, x, y) {
   row.data[offset + 3] = 255;
 }
 
-function drawLabelBitmap(row, label, left) {
+function drawLabelBitmap(row, label, left, textThreshold) {
   for (let y = 0; y < label.height; y += 1) {
     for (let x = 0; x < label.width; x += 1) {
-      if (hasInk(label.data, (y * label.width + x) * 4))
+      const pixel = y * label.width + x;
+      const sourceOffset = pixel * 4;
+      const targetOffset = (y * row.width + left + x) * 4;
+      const isQrPixel =
+        x >= PRN4_LAYOUT.qr.x &&
+        x < PRN4_LAYOUT.qr.x + PRN4_LAYOUT.qrSizeDots &&
+        y >= PRN4_LAYOUT.qr.y &&
+        y < PRN4_LAYOUT.qr.y + PRN4_LAYOUT.qrSizeDots;
+
+      if (label.textMask?.[pixel] && !isQrPixel) {
+        if (textThreshold === null) {
+          row.data.set(
+            label.data.subarray(sourceOffset, sourceOffset + 4),
+            targetOffset,
+          );
+        } else {
+          const luminance =
+            label.data[sourceOffset] * 0.299 +
+            label.data[sourceOffset + 1] * 0.587 +
+            label.data[sourceOffset + 2] * 0.114;
+          if (luminance < textThreshold) {
+            setBlack(row, left + x, y);
+          }
+        }
+      } else if (hasInk(label.data, sourceOffset)) {
         setBlack(row, left + x, y);
+      }
     }
   }
 }
 
-export function composePrn4BitmapRow(labelBitmaps) {
+export function composePrn4BitmapRow(labelBitmaps, { textThreshold = null } = {}) {
   if (
     !Array.isArray(labelBitmaps) ||
     labelBitmaps.length < 1 ||
@@ -338,6 +366,12 @@ export function composePrn4BitmapRow(labelBitmaps) {
     throw new Error(
       "A PRN4 row must contain between one and four label graphics.",
     );
+  }
+  if (
+    textThreshold !== null &&
+    (!Number.isFinite(textThreshold) || textThreshold < 0 || textThreshold > 255)
+  ) {
+    throw new Error("A PRN4 text threshold must be between 0 and 255.");
   }
 
   const row = {
@@ -351,39 +385,177 @@ export function composePrn4BitmapRow(labelBitmaps) {
   labelBitmaps.forEach((bitmap, column) => {
     const left =
       PRN4_LAYOUT.printWidthDots - (column + 1) * PRN4_LAYOUT.labelWidthDots;
-    drawLabelBitmap(row, bitmap, left);
+    drawLabelBitmap(row, bitmap, left, textThreshold);
   });
 
   return row;
 }
 
-function encodeBitmapRow(bitmap) {
-  const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const context = canvas.getContext("2d");
-  if (!context) {
-    throw new Error("The browser could not encode the PRN4 label row.");
-  }
-  const image = context.createImageData(bitmap.width, bitmap.height);
-  image.data.set(bitmap.data);
-  context.putImageData(image, 0, 0);
+function writeUint32BE(target, offset, value) {
+  target[offset] = (value >>> 24) & 0xff;
+  target[offset + 1] = (value >>> 16) & 0xff;
+  target[offset + 2] = (value >>> 8) & 0xff;
+  target[offset + 3] = value & 0xff;
+}
 
-  const dataUrl = canvas.toDataURL("image/png");
-  const separator = dataUrl.indexOf(",");
-  if (!dataUrl.startsWith("data:image/png;base64,") || separator < 0) {
-    throw new Error("The browser could not encode the PRN4 label row as PNG.");
+function crc32(data) {
+  let crc = 0xffffffff;
+  for (let index = 0; index < data.length; index += 1) {
+    crc ^= data[index];
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
   }
-  const imageBase64 = dataUrl.slice(separator + 1);
-  if (!imageBase64 || imageBase64.length > MAX_PRN4_IMAGE_BASE64_LENGTH) {
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Uint8Array.from(
+    type,
+    (character) => character.charCodeAt(0),
+  );
+  const crcInput = new Uint8Array(typeBytes.length + data.length);
+  crcInput.set(typeBytes);
+  crcInput.set(data, typeBytes.length);
+
+  const chunk = new Uint8Array(data.length + 12);
+  writeUint32BE(chunk, 0, data.length);
+  chunk.set(typeBytes, 4);
+  chunk.set(data, 8);
+  writeUint32BE(chunk, data.length + 8, crc32(crcInput));
+  return chunk;
+}
+
+function concatBytes(parts) {
+  const result = new Uint8Array(
+    parts.reduce((size, part) => size + part.length, 0),
+  );
+  let offset = 0;
+  parts.forEach((part) => {
+    result.set(part, offset);
+    offset += part.length;
+  });
+  return result;
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(
+      ...bytes.subarray(offset, offset + chunkSize),
+    );
+  }
+  return btoa(binary);
+}
+
+function paethPredictor(left, up, upperLeft) {
+  const estimate = left + up - upperLeft;
+  const leftDistance = Math.abs(estimate - left);
+  const upDistance = Math.abs(estimate - up);
+  const upperLeftDistance = Math.abs(estimate - upperLeft);
+  if (leftDistance <= upDistance && leftDistance <= upperLeftDistance) {
+    return left;
+  }
+  return upDistance <= upperLeftDistance ? up : upperLeft;
+}
+
+function filteredScanline(row, previousRow, filterType) {
+  const filtered = new Uint8Array(row.length + 1);
+  filtered[0] = filterType;
+  let score = 0;
+  for (let x = 0; x < row.length; x += 1) {
+    const left = x > 0 ? row[x - 1] : 0;
+    const up = previousRow ? previousRow[x] : 0;
+    const upperLeft = previousRow && x > 0 ? previousRow[x - 1] : 0;
+    let predictor = 0;
+    if (filterType === 1) predictor = left;
+    if (filterType === 2) predictor = up;
+    if (filterType === 3) predictor = Math.floor((left + up) / 2);
+    if (filterType === 4) {
+      predictor = paethPredictor(left, up, upperLeft);
+    }
+
+    const value = (row[x] - predictor) & 0xff;
+    filtered[x + 1] = value;
+    score += value < 128 ? value : 256 - value;
+  }
+  return { data: filtered, score };
+}
+
+async function encodeBitmapRow(bitmap) {
+  if (typeof CompressionStream !== "function") {
+    throw new Error("This browser does not support lossless PRN4 PNG compression.");
+  }
+
+  const scanlineBytes = bitmap.width + 1;
+  const scanlines = new Uint8Array(scanlineBytes * bitmap.height);
+  let previousRow = null;
+  for (let y = 0; y < bitmap.height; y += 1) {
+    const row = new Uint8Array(bitmap.width);
+    for (let x = 0; x < bitmap.width; x += 1) {
+      const sourceOffset = (y * bitmap.width + x) * 4;
+      const alpha = bitmap.data[sourceOffset + 3] / 255;
+      const luminance =
+        bitmap.data[sourceOffset] * 0.299 +
+        bitmap.data[sourceOffset + 1] * 0.587 +
+        bitmap.data[sourceOffset + 2] * 0.114;
+      row[x] = Math.round(luminance * alpha + 255 * (1 - alpha));
+    }
+
+    const scanlineOffset = y * scanlineBytes;
+    let best = null;
+    for (let filterType = 0; filterType <= 4; filterType += 1) {
+      const candidate = filteredScanline(row, previousRow, filterType);
+      if (!best || candidate.score < best.score) {
+        best = candidate;
+      }
+    }
+    scanlines.set(best.data, scanlineOffset);
+    previousRow = row;
+  }
+
+  const compression = new CompressionStream("deflate");
+  const reader = compression.readable.getReader();
+  const compressedChunksPromise = (async () => {
+    const chunks = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return chunks;
+      }
+      chunks.push(value);
+    }
+  })();
+  const writer = compression.writable.getWriter();
+  await writer.write(scanlines);
+  await writer.close();
+  const compressed = concatBytes(await compressedChunksPromise);
+  const header = new Uint8Array(13);
+  writeUint32BE(header, 0, bitmap.width);
+  writeUint32BE(header, 4, bitmap.height);
+  header[8] = 8;
+  header[9] = 0;
+  header[10] = 0;
+  header[11] = 0;
+  header[12] = 0;
+
+  const png = concatBytes([
+    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", compressed),
+    pngChunk("IEND", new Uint8Array(0)),
+  ]);
+  const imageBase64 = bytesToBase64(png);
+  if (imageBase64.length > MAX_PRN4_IMAGE_BASE64_LENGTH) {
     throw new Error(
-      `The PRN4 row image is ${imageBase64.length.toLocaleString()} base64 characters; the maximum is ${MAX_PRN4_IMAGE_BASE64_LENGTH.toLocaleString()}.`,
+      `The optimized PRN4 row image is ${imageBase64.length.toLocaleString()} base64 characters; the maximum is ${MAX_PRN4_IMAGE_BASE64_LENGTH.toLocaleString()}.`,
     );
   }
   return imageBase64;
 }
 
-export async function renderPrn4EplRows(labels, labelElements) {
+export async function renderPrn4EplRows(labels, labelElements, options = {}) {
   if (!Array.isArray(labels) || labels.length === 0) {
     throw new Error("There are no PRN4 barcode labels to print.");
   }
@@ -401,14 +573,14 @@ export async function renderPrn4EplRows(labels, labelElements) {
       );
       let bitmap = cache.get(productId);
       if (!bitmap) {
-        bitmap = await renderLabelBitmap(label, labelElements);
+        bitmap = await renderLabelBitmap(label, labelElements, options);
         cache.set(productId, bitmap);
       }
       labelBitmaps.push(bitmap);
     }
 
     rows.push({
-      imageBase64: encodeBitmapRow(composePrn4BitmapRow(labelBitmaps)),
+      imageBase64: await encodeBitmapRow(composePrn4BitmapRow(labelBitmaps, options)),
       labels: labelBitmaps.length,
     });
   }

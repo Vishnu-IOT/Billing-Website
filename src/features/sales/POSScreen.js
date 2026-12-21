@@ -2540,16 +2540,6 @@ export default function POSScreen({
           />
         )}
 
-        <PriceCheckModal
-          open={priceCheck.open}
-          product={priceCheck.product}
-          groups={priceCheck.groups}
-          loading={priceCheck.loading}
-          error={priceCheck.error}
-          onConfirm={confirmPriceCheck}
-          onCancel={cancelPriceCheck}
-        />
-
         {/* ── Camera Scanner Modal ── */}
         <CameraScanner
           open={cameraOpen}
@@ -2745,6 +2735,15 @@ export default function POSScreen({
                 ))}
               </div>
             )}
+            <PriceCheckModal
+              open={priceCheck.open}
+              product={priceCheck.product}
+              groups={priceCheck.groups}
+              loading={priceCheck.loading}
+              error={priceCheck.error}
+              onConfirm={confirmPriceCheck}
+              onCancel={cancelPriceCheck}
+            />
           </div>
 
           <span className="bf-pill">INV: {invoiceNo || "—"}</span>

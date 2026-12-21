@@ -33,7 +33,7 @@ describe("ProductSelector barcode search", () => {
       expect(onBarcodeScan).toHaveBeenCalledTimes(1);
       expect(onBarcodeScan).toHaveBeenCalledWith("123456789");
       expect(screen.getByRole("status").textContent).toContain(
-        "Tea added to purchase items",
+        "Tea added to invoice items",
       );
     });
   });

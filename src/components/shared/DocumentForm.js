@@ -7,6 +7,7 @@ import useSalesStore from "../../store/salesStore";
 import usePurchaseStore from "../../store/purchaseStore";
 import useAuthStore from "../../store/authStore";
 import { PartySelector } from "./PartySelector";
+import PartyCreationModal from "./PartyCreationModal";
 import { InvoiceItemsTable } from "./InvoiceItemsTable";
 import { Button, ConfirmModal, ToastContainer } from "../ui";
 import { useBillCalculations } from "../../hooks/useBillCalculations";
@@ -24,6 +25,7 @@ import {
   buildPurchaseBillPayload,
   createEmptyItem,
   addScannedPurchaseProduct,
+  addScannedSaleProduct,
   filterPurchaseBillItems,
   mapLineItemsFromBill,
 } from "../../utils/invoice";
@@ -87,6 +89,7 @@ export default function DocumentForm({
   const categories = useAppStore((s) => s.categories);
   const brands = useAppStore((s) => s.brands);
   const parties = useAppStore((s) => s.parties);
+  const addParty = useAppStore((s) => s.addParty);
   const companies = useAppStore((s) => s.companies);
   const companyInfo = Array.isArray(companies) ? companies[0] || {} : companies || {};
   const companyId = companyInfo.id;
@@ -124,6 +127,7 @@ export default function DocumentForm({
   const [loadingExisting, setLoadingExisting] = useState(false);
   const [editLoadError, setEditLoadError] = useState("");
   const [selectedPartyId, setSelectedPartyId] = useState("");
+  const [showAddParty, setShowAddParty] = useState(false);
   const [purchaseTaxForm, setPurchaseTaxForm] = useState({
     invoiceType: "",
     taxTypeOverride: "",
@@ -461,6 +465,10 @@ export default function DocumentForm({
         field,
         value,
         billCalcType,
+        {
+          allowSalesFinalAmount:
+            documentType === "SALE_INVOICE" && billingType === "B2B",
+        },
       ),
     }));
   }
@@ -478,6 +486,40 @@ export default function DocumentForm({
         previous.items,
         products,
         product,
+        updateItemField,
+      );
+      return { ...previous, items };
+    });
+
+    return result;
+  }
+
+  async function handleSaleBarcodeScan(barcode) {
+    const response = await lookupProductByBarcodeAPI(barcode);
+    const result = response?.data;
+    const product = result?.product;
+    const productId = String(product?.id || product?._id || "");
+    if (!productId) {
+      throw new Error("Barcode lookup returned no product");
+    }
+
+    const selectableProduct = selectableProducts.find(
+      (candidate) => String(candidate.id || candidate._id) === productId,
+    );
+    if (
+      !selectableProduct &&
+      (product.inventoryActive === false ||
+        product.allowDirectSale === false ||
+        product.inventoryType === "RAW_MATERIAL")
+    ) {
+      throw new Error("This product is not available for direct sale");
+    }
+
+    setBillForm((previous) => {
+      const { items } = addScannedSaleProduct(
+        previous.items,
+        products,
+        selectableProduct || product,
         updateItemField,
       );
       return { ...previous, items };
@@ -612,6 +654,7 @@ export default function DocumentForm({
           validItems,
           partyId: selectedPartyId,
           products,
+          billType: billingType,
         });
 
         const salePayload = {
@@ -755,6 +798,7 @@ export default function DocumentForm({
         })),
         partyId: selectedPartyId,
         products,
+        billType: "B2B",
       });
       await addSaleBill({
         ...salePayload,
@@ -893,22 +937,43 @@ export default function DocumentForm({
                     <label className="form-label">
                       {config.partyLabel || "Select Party *"}
                     </label>
-                    <PartySelector
-                      value={selectedPartyId}
-                      onChange={(id, party) => {
-                        setSelectedPartyId(id);
-                        setAddress(party);
-                        if (documentType === "PURCHASE_BILL") {
-                          setPurchaseTaxForm((previous) => ({
-                            ...previous,
-                            taxTypeOverride: "",
-                            placeOfSupplyStateCode:
-                              stateCodeFromGSTIN(party?.GST) ||
-                              companyStateCode,
-                          }));
-                        }
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "stretch",
+                        gap: "var(--sp-2)",
                       }}
-                    />
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <PartySelector
+                          value={selectedPartyId}
+                          onChange={(id, party) => {
+                            setSelectedPartyId(id);
+                            setAddress(party);
+                            if (documentType === "PURCHASE_BILL") {
+                              setPurchaseTaxForm((previous) => ({
+                                ...previous,
+                                taxTypeOverride: "",
+                                placeOfSupplyStateCode:
+                                  stateCodeFromGSTIN(party?.GST) ||
+                                  companyStateCode,
+                              }));
+                            }
+                          }}
+                        />
+                      </div>
+                      {documentType === "SALE_INVOICE" &&
+                        billingType === "B2B" && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setShowAddParty(true)}
+                          >
+                            + Add Party
+                          </Button>
+                        )}
+                    </div>
                   </div>
                   {address && (
                     <>
@@ -1342,10 +1407,20 @@ export default function DocumentForm({
                 purchaseTaxForm.invoiceType === "GST_INVOICE")
             }
             priceSide={config.side === "purchase" ? "purchase" : "sales"}
+            matchPurchaseColumns={
+              documentType === "SALE_INVOICE" && billingType === "B2B"
+            }
+            partyId={
+              documentType === "SALE_INVOICE" && billingType === "B2B"
+                ? selectedPartyId
+                : ""
+            }
             taxType={documentType === "PURCHASE_BILL" ? purchaseTaxType : null}
             onBarcodeScan={
               documentType === "PURCHASE_BILL"
                 ? handlePurchaseBarcodeScan
+                : documentType === "SALE_INVOICE" && billingType === "B2B"
+                  ? handleSaleBarcodeScan
                 : undefined
             }
             onCreateMissingBarcode={
@@ -1505,6 +1580,17 @@ export default function DocumentForm({
           barcode={missingProductBarcode}
           onCreated={handleCreatedPurchaseProduct}
           onClose={() => setMissingProductBarcode("")}
+        />
+      )}
+      {documentType === "SALE_INVOICE" && billingType === "B2B" && (
+        <PartyCreationModal
+          open={showAddParty}
+          onClose={() => setShowAddParty(false)}
+          onSave={addParty}
+          onCreated={(party) => {
+            setSelectedPartyId(String(party.id || party._id));
+            setAddress(party);
+          }}
         />
       )}
     </div>

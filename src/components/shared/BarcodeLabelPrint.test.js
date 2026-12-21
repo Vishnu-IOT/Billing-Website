@@ -439,6 +439,50 @@ describe('BarcodeLabelPrint', () => {
     );
   });
 
+  test('prints three text-rendering comparisons using the same four labels and QZ path', async () => {
+    const products = Array.from({ length: 4 }, (_, index) => ({
+      id: index + 80,
+      name: `Comparison product ${index + 1}`,
+      barcode: `200000000000${index + 80}`,
+    }));
+    render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    const comparisonButton = await screen.findByRole('button', {
+      name: 'Print text clarity comparison (3 rows)',
+    });
+    await waitFor(() => expect(comparisonButton).toBeEnabled());
+    fireEvent.click(comparisonButton);
+
+    await waitFor(() => expect(printBarcodeLabels).toHaveBeenCalledTimes(3));
+    expect(renderPrn4EplRows).toHaveBeenNthCalledWith(
+      1,
+      expect.arrayContaining([expect.objectContaining({ productId: '80' })]),
+      expect.any(Map),
+      {},
+    );
+    expect(renderPrn4EplRows).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Array),
+      expect.any(Map),
+      { textThreshold: 127 },
+    );
+    expect(renderPrn4EplRows).toHaveBeenNthCalledWith(
+      3,
+      expect.any(Array),
+      expect.any(Map),
+      { textThreshold: 140, typeface: 'segoe-ui' },
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Rows A, B, and C submitted to TVS LP 46 NEO in that order.',
+    );
+  });
+
   test('scales overflowing label text down to the configured minimum font size', () => {
     const element = {
       style: {},

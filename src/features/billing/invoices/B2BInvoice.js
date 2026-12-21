@@ -24,6 +24,7 @@ import { formatDate, formatTime12Hour } from "../../../utils/date";
 import { numberToWords } from "../../../utils/numbers";
 import useSettingsStore from "../../../store/settingsStore-DB";
 import { formatQuantity, getProductBaseUnit, isWeightProduct } from "../../../utils/quantityUnits";
+import { getCompanyLogo } from "../../../utils/logo";
 
 const box = { border: "1px solid #999", padding: "10px 12px" };
 const th = {
@@ -128,6 +129,8 @@ export default function B2BInvoice({
   // const balanceAmount = (bill.totalAmount || 0) - settledAmount;
 
   const financials = companies.financials || {};
+  const fallbackLogo = `${process.env.PUBLIC_URL || ""}/logo01.png`;
+  const companyLogo = getCompanyLogo(companies) || fallbackLogo;
   const companyGstin =
     financials.gstin || companies.companyGstin || companies.gstin || "";
   const bankAccount = financials.bank_account_enc || "";
@@ -188,7 +191,7 @@ export default function B2BInvoice({
             width: 70,
             height: 70,
             flexShrink: 0,
-            border: "1px dashed #aaa",
+            // border: "1px dashed #aaa",
             borderRadius: 4,
             display: "flex",
             alignItems: "center",
@@ -199,15 +202,20 @@ export default function B2BInvoice({
             overflow: "hidden",
           }}
         >
-          {companies.logo ? (
-            <img
-              src={companies.logo_url}
-              alt="Logo"
-              style={{ maxWidth: "100%", maxHeight: "100%" }}
-            />
-          ) : (
-            "Logo"
-          )}
+          <img
+            src={companyLogo}
+            alt="Company logo"
+            onError={(event) => {
+              const image = event.currentTarget;
+              if (image.dataset.fallbackApplied) {
+                image.style.display = "none";
+                return;
+              }
+              image.dataset.fallbackApplied = "true";
+              image.src = fallbackLogo;
+            }}
+            style={{ maxWidth: "100%", maxHeight: "100%" }}
+          />
         </div>
         <div style={{ flex: 1, textAlign: "center" }}>
           <h2 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 4px 0" }}>
@@ -310,8 +318,11 @@ export default function B2BInvoice({
             <th style={{ ...th, textAlign: "right", width: 60 }}>Disc. Amt.</th>
             <th style={{ ...th, textAlign: "right", width: 55 }}>Tax %</th>
             <th style={{ ...th, textAlign: "right", width: 55 }}>Tax Amt.</th>
-            <th style={{ ...th, textAlign: "right", width: 100 }}>
+            <th style={{ ...th, textAlign: "right", width: 90 }}>
               Net Rate (₹)
+            </th>
+            <th style={{ ...th, textAlign: "right", width: 100 }}>
+              Total (₹)
             </th>
           </tr>
         </thead>
@@ -323,14 +334,26 @@ export default function B2BInvoice({
             const price = parseFloat(item.price) || 0;
             const disc = parseFloat(item.discountPercentage) || 0;
             const discAmt = parseFloat(item.discountAmount) || 0;
-            const taxRate = item.taxPercentage || 0;
-            const taxAmt = item.taxAmount || 0;
+            const taxRate = parseFloat(item.taxPercentage) || 0;
+            const taxAmt = parseFloat(item.taxAmount) || 0;
+            const priceType =
+              item.priceType ||
+              item.Product?.sellingPriceType ||
+              item.Product?.priceType;
+            const baseRate =
+              priceType === "WITH_GST"
+                ? Number((price / (1 + taxRate / 100)).toFixed(2))
+                : price;
             const amount =
-              parseFloat(
+              Number(
                 item.netRate ??
-                  item.afterDiscount ??
-                  price * qty - (price * qty * disc) / 100,
+                  (item.afterDiscount != null
+                    ? Number(item.afterDiscount) + taxAmt
+                    : item.baseRate != null
+                      ? Number(item.baseRate) + taxAmt
+                      : price * qty - (price * qty * disc) / 100 + taxAmt),
               ) || 0;
+            const netRate = qty > 0 ? amount / qty : 0;
             return (
               <tr key={idx}>
                 <td style={td}>{idx + 1}</td>
@@ -382,7 +405,7 @@ export default function B2BInvoice({
                     : item.unit || getProductBaseUnit(item)}
                 </td>
                 <td style={{ ...td, textAlign: "right" }}>
-                  {price.toFixed(2)}
+                  {baseRate.toFixed(2)}
                 </td>
                 <td style={{ ...td, textAlign: "right" }}>
                   {disc > 0 ? `${disc.toFixed(2)} %` : "0.00"}
@@ -395,6 +418,9 @@ export default function B2BInvoice({
                 </td>
                 <td style={{ ...td, textAlign: "right" }}>
                   {isComposition ? "0.00" : taxAmt}
+                </td>
+                <td style={{ ...td, textAlign: "right" }}>
+                  {netRate.toFixed(2)}
                 </td>
                 <td style={{ ...td, textAlign: "right", fontWeight: 600 }}>
                   {amount.toFixed(2)}
@@ -504,7 +530,7 @@ export default function B2BInvoice({
                   Round Off
                 </td>
                 <td style={{ ...td, border: "none", textAlign: "right" }}>
-                  {(bill.roundOff || 0).toFixed(2)}
+                  {Number(bill.roundOff || 0).toFixed(2)}
                 </td>
               </tr>
             ) : null}

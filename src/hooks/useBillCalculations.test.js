@@ -78,6 +78,94 @@ describe('purchase bill amount/rate entry', () => {
     });
   });
 
+  describe('B2B sales bill amount/rate entry', () => {
+    test('recalculates the sales rate from the final amount until the rate is edited', () => {
+      const { result } = renderHook(() => useBillCalculations());
+      const options = { allowSalesFinalAmount: true };
+      let items = [{
+        productId: '4',
+        productName: 'Biscuit',
+        quantity: 2,
+        price: 100,
+        priceType: 'WITHOUT_GST',
+        taxRate: 5,
+        discountPercent: 10,
+      }];
+
+      act(() => {
+        items = result.current.updateItemField(
+          items,
+          [],
+          0,
+          'finalAmount',
+          '180',
+          'sales',
+          options,
+        );
+      });
+      expect(items[0]).toMatchObject({
+        salesCalculationMode: 'FINAL_AMOUNT',
+        salesFinalAmount: '180',
+        price: 95.24,
+        discountAmount: 19.05,
+        total: 180,
+      });
+
+      act(() => {
+        items = result.current.updateItemField(
+          items,
+          [],
+          0,
+          'quantity',
+          '4',
+          'sales',
+          options,
+        );
+      });
+      expect(items[0]).toMatchObject({
+        price: 47.62,
+        total: 180,
+      });
+
+      act(() => {
+        items = result.current.updateItemField(
+          items,
+          [],
+          0,
+          'price',
+          '50',
+          'sales',
+          options,
+        );
+      });
+      expect(items[0].salesCalculationMode).toBe('RATE');
+      expect(items[0].salesFinalAmount).toBeUndefined();
+      expect(items[0].total).not.toBe(180);
+    });
+
+    test('does not enable final-amount rate calculation for regular sales rows', () => {
+      const { result } = renderHook(() => useBillCalculations());
+      const items = result.current.updateItemField(
+        [{
+          productId: '4',
+          productName: 'Biscuit',
+          quantity: 2,
+          price: 100,
+          priceType: 'WITHOUT_GST',
+          taxRate: 5,
+          discountPercent: 0,
+        }],
+        [],
+        0,
+        'finalAmount',
+        '150',
+        'sales',
+      );
+
+      expect(items[0].salesCalculationMode).toBeUndefined();
+      expect(items[0].total).toBe(210);
+    });
+  });
   test('barcode scans use purchase defaults and increment an unbatched line without changing its price', () => {
     const { result } = renderHook(() => useBillCalculations());
     const product = {

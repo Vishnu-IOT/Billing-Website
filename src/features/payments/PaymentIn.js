@@ -50,7 +50,7 @@ const EMPTY_FORM = {
 };
 
 export default function PaymentIn() {
-  const { saleBills, loadBills } = useSalesStore();
+  const { saleBills, loadAllBills } = useSalesStore();
   const parties = useAppStore((s) => s.parties);
   const {
     paymentsIn: payments,
@@ -78,18 +78,20 @@ export default function PaymentIn() {
   const debouncedSearch = useDebounce(partySearch, 250);
 
   useEffect(() => {
-    loadBills();
+    loadAllBills();
     loadPaymentsIn(applied.startDate, applied.endDate);
-  }, [loadBills, loadPaymentsIn, applied]);
+  }, [loadAllBills, loadPaymentsIn, applied]);
 
   // ── Bills filtered by selected party for bill dropdown ──
   const selectedPartyBills = useMemo(() => {
+    const isOutstanding = (bill) =>
+      !["paid", "cancelled"].includes(String(bill.paymentStatus || "").toLowerCase());
     if (!form.partyId)
-      return saleBills.filter((b) => b.paymentStatus?.toLowerCase() !== "paid");
+      return saleBills.filter(isOutstanding);
     return saleBills.filter(
       (b) =>
         String(b.Party?.id || b.partyId) === String(form.partyId) &&
-        b.paymentStatus?.toLowerCase() !== "paid",
+        isOutstanding(b),
     );
   }, [saleBills, form.partyId]);
 
@@ -189,7 +191,7 @@ export default function PaymentIn() {
       });
 
       // Reload bills so we see updated payment status / amountPaid
-      loadBills();
+      loadAllBills();
 
       const status = result?.paymentStatus;
       const remaining = result?.balanceDue;

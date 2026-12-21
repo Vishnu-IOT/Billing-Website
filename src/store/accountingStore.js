@@ -75,10 +75,10 @@ const useAccountingStore = create((set, get) => ({
     }
   },
 
-  loadTrialBalance: async () => {
+  loadTrialBalance: async (filters) => {
     set({ loading: true });
     try {
-      const data = await fetchTrialBalanceAPI();
+      const data = await fetchTrialBalanceAPI(filters);
       set({ trialBalance: data, loading: false });
       return data;
     } catch (err) {
@@ -87,10 +87,10 @@ const useAccountingStore = create((set, get) => ({
     }
   },
 
-  loadProfitAndLoss: async () => {
+  loadProfitAndLoss: async (filters) => {
     set({ loading: true });
     try {
-      const data = await fetchProfitAndLossAPI();
+      const data = await fetchProfitAndLossAPI(filters);
       set({ profitAndLoss: data, loading: false });
       return data;
     } catch (err) {
@@ -99,10 +99,10 @@ const useAccountingStore = create((set, get) => ({
     }
   },
 
-  loadBalanceSheet: async () => {
+  loadBalanceSheet: async (filters) => {
     set({ loading: true });
     try {
-      const data = await fetchBalanceSheetAPI();
+      const data = await fetchBalanceSheetAPI(filters);
       set({ balanceSheet: data, loading: false });
       return data;
     } catch (err) {

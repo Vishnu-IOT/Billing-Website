@@ -9,6 +9,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import { formatCurrency } from '../../utils/currency';
 import { loadBatchesCached } from '../../utils/productBatchCache';
+import { fetchPartyProductSalesPriceHistoryAPI } from '../../api/products';
 
 function formatPurchaseDate(value) {
   if (!value) return '—';
@@ -22,6 +23,7 @@ function formatPurchaseDate(value) {
 export default function BatchPriceHistory({
   productId,
   priceType,
+  partyId,
   children,
 }) {
   const anchorRef = useRef(null);
@@ -61,7 +63,11 @@ export default function BatchPriceHistory({
     setLoading(true);
     setError('');
     setHistory([]);
-    loadBatchesCached(productId, { historyOnly: true })
+    const historyRequest =
+      priceType === 'sales' && partyId
+        ? fetchPartyProductSalesPriceHistoryAPI(productId, partyId)
+        : loadBatchesCached(productId, { historyOnly: true });
+    historyRequest
       .then((response) => {
         const data = response?.data?.data || response?.data || response;
         if (active) setHistory(Array.isArray(data) ? data.slice(0, 5) : []);
@@ -75,7 +81,7 @@ export default function BatchPriceHistory({
     return () => {
       active = false;
     };
-  }, [open, productId, retryCount]);
+  }, [open, productId, priceType, partyId, retryCount]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -172,9 +178,17 @@ export default function BatchPriceHistory({
             }}
             onMouseEnter={clearCloseTimer}
             onMouseLeave={scheduleClose}
-            aria-label={`Last five batch ${priceType} prices`}
+            aria-label={
+              priceType === 'sales' && partyId
+                ? 'Last five sales prices for this party and product'
+                : `Last five batch ${priceType} prices`
+            }
           >
-            <div className="batch-price-history__title">Last 5 batches</div>
+            <div className="batch-price-history__title">
+              {priceType === 'sales' && partyId
+                ? 'Last 5 sales to this party'
+                : 'Last 5 batches'}
+            </div>
             {loading ? (
               <div className="batch-price-history__state">Loading price history…</div>
             ) : error ? (
@@ -189,7 +203,38 @@ export default function BatchPriceHistory({
                 </button>
               </div>
             ) : history.length === 0 ? (
-              <div className="batch-price-history__state">No previous price history.</div>
+              <div className="batch-price-history__state">
+                {priceType === 'sales' && partyId
+                  ? 'No previous sales to this party for this product.'
+                  : 'No previous price history.'}
+              </div>
+            ) : priceType === 'sales' && partyId ? (
+              <table className="batch-price-history__table">
+                <thead>
+                  <tr>
+                    <th>Invoice</th>
+                    <th>Sale Date</th>
+                    <th>Sales Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((sale, index) => (
+                    <tr
+                      key={sale.id || `${sale.invoiceNumber}-${index}`}
+                      className={index === 0 ? 'batch-price-history__latest' : ''}
+                    >
+                      <td>
+                        <span className="batch-price-history__rank">
+                          {index === 0 ? 'Latest' : 'Previous'}
+                        </span>
+                        <span>{sale.invoiceNumber || '—'}</span>
+                      </td>
+                      <td>{formatPurchaseDate(sale.saleDate)}</td>
+                      <td>{formatCurrency(sale.price)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             ) : (
               <table className="batch-price-history__table">
                 <thead>

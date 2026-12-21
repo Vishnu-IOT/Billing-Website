@@ -57,9 +57,12 @@ export async function fetchPartyLedgerAPI(partyId) {
 }
 
 // Financial Statements API
-export async function fetchTrialBalanceAPI() {
+export async function fetchTrialBalanceAPI(filters = {}) {
   try {
-    const response = await axios.get(`${BASE_URL}/accounting/trial-balance`, getAuthHeaders());
+    const response = await axios.get(`${BASE_URL}/accounting/trial-balance`, {
+      ...getAuthHeaders(),
+      params: filters,
+    });
     return response.data || null;
   } catch (err) {
     console.error('fetchTrialBalanceAPI error:', err);
@@ -67,9 +70,12 @@ export async function fetchTrialBalanceAPI() {
   }
 }
 
-export async function fetchProfitAndLossAPI() {
+export async function fetchProfitAndLossAPI(filters = {}) {
   try {
-    const response = await axios.get(`${BASE_URL}/accounting/profit-loss`, getAuthHeaders());
+    const response = await axios.get(`${BASE_URL}/accounting/profit-loss`, {
+      ...getAuthHeaders(),
+      params: filters,
+    });
     return response.data || null;
   } catch (err) {
     console.error('fetchProfitAndLossAPI error:', err);
@@ -77,9 +83,12 @@ export async function fetchProfitAndLossAPI() {
   }
 }
 
-export async function fetchBalanceSheetAPI() {
+export async function fetchBalanceSheetAPI(filters = {}) {
   try {
-    const response = await axios.get(`${BASE_URL}/accounting/balance-sheet`, getAuthHeaders());
+    const response = await axios.get(`${BASE_URL}/accounting/balance-sheet`, {
+      ...getAuthHeaders(),
+      params: filters,
+    });
     return response.data || null;
   } catch (err) {
     console.error('fetchBalanceSheetAPI error:', err);

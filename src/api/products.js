@@ -152,6 +152,23 @@ export async function fetchProductBatchesAPI(
   }
 }
 
+export async function fetchPartyProductSalesPriceHistoryAPI(productId, partyId) {
+  try {
+    const response = await axios.get(
+      `${BASE_URL}/products/sales-price-history/${encodeURIComponent(productId)}`,
+      {
+        ...getAuthHeaders(),
+        params: { partyId },
+      }
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(
+      err.response?.data?.message || 'Failed to load this party product sales history'
+    );
+  }
+}
+
 export async function addProductBatchAPI(productId, batch) {
   try {
     const response = await axios.post(

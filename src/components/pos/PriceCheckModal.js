@@ -3,7 +3,7 @@ import { FiCheckCircle, FiPackage, FiX } from 'react-icons/fi';
 import { formatCurrency } from '../../utils/currency';
 import { formatQuantity, isWeightProduct } from '../../utils/quantityUnits';
 import { allocatePriceGroupQuantity } from '../../utils/priceCheck';
-import { TerminalModal, Kbd } from './posTerminal';
+import { Kbd } from './posTerminal';
 
 export default function PriceCheckModal({
   open,
@@ -60,38 +60,48 @@ export default function PriceCheckModal({
     onConfirm({ group: selectedGroup, quantity: requestedQuantity, batchAllocations: allocations });
   };
 
+  const handleKeyDown = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onCancel();
+    } else if (
+      event.key === 'Enter' &&
+      event.target.tagName !== 'BUTTON' &&
+      event.target.type !== 'radio'
+    ) {
+      event.preventDefault();
+      confirm();
+    }
+  };
+
   return (
-    <TerminalModal
-      tone="blue"
-      label={`Price check for ${product?.name || 'product'}`}
-      width={760}
-      onOverlayClick={onCancel}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onCancel();
-        } else if (
-          event.key === 'Enter' &&
-          event.target.tagName !== 'BUTTON' &&
-          event.target.type !== 'radio'
-        ) {
-          event.preventDefault();
-          confirm();
-        }
-      }}
+    <div
+      className="bf-price-check"
+      role="dialog"
+      aria-modal="false"
+      aria-label={`Price check for ${product?.name || 'product'}`}
+      onKeyDown={handleKeyDown}
     >
-      <header className="bf-modal__header">
-        <div className="bf-modal__logo"><FiPackage /></div>
-        <div className="bf-modal__headtext">
-          <h2 className="bf-modal__title">PRICE CHECK</h2>
-          <div className="bf-modal__meta">{product?.name || 'Product'}{product?.barcode ? ` · ${product.barcode}` : ''}</div>
+      <header className="bf-price-check__header">
+        <div className="bf-price-check__logo"><FiPackage /></div>
+        <div className="bf-price-check__headtext">
+          <h2 className="bf-price-check__title">PRICE CHECK</h2>
+          <div className="bf-price-check__meta">
+            {product?.name || 'Product'}
+            {product?.barcode ? ` · ${product.barcode}` : ''}
+          </div>
         </div>
-        <button type="button" className="bf-modal__close" onClick={onCancel} aria-label="Close price check">
+        <button
+          type="button"
+          className="bf-price-check__close"
+          onClick={onCancel}
+          aria-label="Close price check"
+        >
           <FiX />
         </button>
       </header>
 
-      <div className="bf-modal__body">
+      <div className="bf-price-check__body">
         {loading ? (
           <div role="status" className="bf-hint">Checking current batch prices and stock…</div>
         ) : error ? (
@@ -100,23 +110,16 @@ export default function PriceCheckModal({
           <div role="status" className="bf-hint">No eligible batch stock is available.</div>
         ) : (
           <>
-            <section className="bf-section">
-              <span className="bf-label">SELECT MRP / SELLING PRICE</span>
-              <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+            <section>
+              <div className="bf-price-check__section-head">
+                <span className="bf-label">SELECT MRP / SELLING PRICE</span>
+                <span className="bf-price-check__tier-count">{groups.length} TIERS</span>
+              </div>
+              <div className="bf-price-check__tiers">
                 {groups.map((group) => (
                   <label
                     key={group.key}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'auto 1fr auto',
-                      alignItems: 'center',
-                      gap: 12,
-                      border: `1px solid ${group.key === selectedKey ? '#2563eb' : '#cbd5e1'}`,
-                      borderRadius: 8,
-                      padding: 12,
-                      cursor: 'pointer',
-                      background: group.key === selectedKey ? '#eff6ff' : '#fff',
-                    }}
+                    className={`bf-price-check__tier${group.key === selectedKey ? ' is-selected' : ''}`}
                   >
                     <input
                       type="radio"
@@ -128,17 +131,14 @@ export default function PriceCheckModal({
                         setQuantityError('');
                       }}
                     />
-                    <span>
+                    <span className="bf-price-check__prices">
                       <strong>MRP {formatCurrency(group.mrp)}</strong>
-                      <span style={{ display: 'block', fontSize: 12, color: '#475569' }}>
-                        Selling {formatCurrency(group.salePrice)} · GST {group.taxRate}% · {group.priceType.replace('_', ' ')}
-                      </span>
+                      <span>Sell {formatCurrency(group.salePrice)}</span>
                     </span>
-                    <span style={{ textAlign: 'right' }}>
-                      <strong>{formatQuantity(group.availableQuantity)}</strong>
-                      <span style={{ display: 'block', fontSize: 12, color: '#475569' }}>
-                        {weightProduct ? 'KG' : 'PCS'} · {group.batches.length} batch{group.batches.length === 1 ? '' : 'es'}
-                      </span>
+                    <span className="bf-price-check__availability">
+                      {formatQuantity(group.availableQuantity)} {weightProduct ? 'KG' : 'PCS'}
+                      {' · '}
+                      {group.batches.length} batch{group.batches.length === 1 ? '' : 'es'}
                     </span>
                   </label>
                 ))}
@@ -146,24 +146,25 @@ export default function PriceCheckModal({
             </section>
 
             {selectedGroup && (
-              <section className="bf-section bf-section--panel">
-                <div className="bf-split2">
-                  <div>
-                    <span className="bf-label">SELECTED PRICE</span>
-                    <div className="bf-card__big">{formatCurrency(selectedGroup.salePrice)}</div>
-                  </div>
-                  <div>
-                    <span className="bf-label">AVAILABLE IN THIS PRICE GROUP</span>
-                    <div className="bf-card__big">
+              <section className="bf-price-check__selected">
+                <div className="bf-price-check__selected-copy">
+                  <span>
+                    Selected: <strong>{formatCurrency(selectedGroup.salePrice)}</strong>
+                  </span>
+                  <span>
+                    Available:{' '}
+                    <strong>
                       {formatQuantity(selectedGroup.availableQuantity)} {weightProduct ? 'KG' : 'PCS'}
-                    </div>
-                  </div>
+                    </strong>
+                  </span>
                 </div>
-                <label className="bf-label" htmlFor="price-check-quantity">QUANTITY</label>
+                <label className="bf-price-check__quantity-label" htmlFor="price-check-quantity">
+                  QTY
+                </label>
                 <input
                   ref={quantityRef}
                   id="price-check-quantity"
-                  className="form-input"
+                  className="bf-price-check__quantity"
                   type="number"
                   min={weightProduct ? '0.001' : '1'}
                   max={selectedGroup.availableQuantity}
@@ -188,20 +189,20 @@ export default function PriceCheckModal({
         )}
       </div>
 
-      <footer className="bf-modal__footer">
+      <footer className="bf-price-check__footer">
         <button type="button" className="bf-btn bf-btn--ghost" onClick={onCancel}>
           CANCEL <Kbd>ESC</Kbd>
         </button>
         <span className="bf-spacer" />
         <button
           type="button"
-          className="bf-btn bf-btn--blue bf-btn--lg"
+          className="bf-btn bf-btn--blue bf-price-check__add"
           onClick={confirm}
           disabled={loading || !selectedGroup || !quantityValid || !allocations}
         >
           <FiCheckCircle /> ADD TO BILL <Kbd>ENTER</Kbd>
         </button>
       </footer>
-    </TerminalModal>
+    </div>
   );
 }

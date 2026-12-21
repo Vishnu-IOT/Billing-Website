@@ -26,9 +26,21 @@ const PAYMENT_TYPES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'NEFT/RTGS', 'C
 // Balance still owed on a bill — never trust totalAmount alone once partial payments exist
 function balanceDue(bill) {
   if (!bill) return 0;
+  if (bill.balanceDue !== undefined && bill.balanceDue !== null) {
+    return Math.max(Number(bill.balanceDue) || 0, 0);
+  }
   const total = Number(bill.totalAmount || 0);
   const paid = Number(bill.amountPaid || 0);
-  return Math.max(total - paid, 0);
+  const effectivePaid = bill.paymentStatus?.toLowerCase() === 'paid' && paid === 0
+    ? total
+    : paid;
+  return Math.max(
+    total -
+      effectivePaid -
+      Number(bill.appliedToPayable || 0) -
+      Number(bill.appliedSupplierCredits || 0),
+    0,
+  );
 }
 
 const EMPTY_FORM = {
@@ -42,7 +54,7 @@ const EMPTY_FORM = {
 };
 
 export default function PaymentOut() {
-  const { purchaseBills, loadBills } = usePurchaseStore();
+  const { purchaseBills, loadAllBills } = usePurchaseStore();
   const parties = useAppStore((s) => s.parties);
   const { paymentsOut: payments, loadPaymentsOut, addPaymentOut } = usePaymentStore();
   const toast = useToast();
@@ -66,8 +78,8 @@ export default function PaymentOut() {
   const debouncedSearch = useDebounce(partySearch, 250);
 
   useEffect(() => {
-    if (typeof loadBills === 'function') {
-      loadBills();
+    if (typeof loadAllBills === 'function') {
+      loadAllBills();
     }
 
     loadPaymentsOut(
@@ -75,7 +87,7 @@ export default function PaymentOut() {
       applied.endDate
     );
   }, [
-    loadBills,
+    loadAllBills,
     loadPaymentsOut,
     applied.startDate,
     applied.endDate,
@@ -83,7 +95,9 @@ export default function PaymentOut() {
 
   // Bills not yet paid, filtered by selected party
   const selectedPartyBills = useMemo(() => {
-    const unpaid = purchaseBills.filter((b) => b.paymentStatus?.toLowerCase() !== 'paid');
+    const unpaid = purchaseBills.filter(
+      (bill) => !['paid', 'cancelled'].includes(String(bill.paymentStatus || '').toLowerCase())
+    );
     if (!form.partyId) return unpaid;
     return unpaid.filter((b) => String(b.Party?.id || b.partyId) === String(form.partyId));
   }, [purchaseBills, form.partyId]);
@@ -148,7 +162,7 @@ export default function PaymentOut() {
       });
 
       // Reload bills to see updated status / amountPaid
-      if (typeof loadBills === 'function') loadBills();
+      if (typeof loadAllBills === 'function') loadAllBills();
 
       const status = result?.paymentStatus;
       const remaining = result?.balanceDue;

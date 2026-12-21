@@ -29,6 +29,8 @@ export default function AccountingHub() {
 
   const [activeTab, setActiveTab] = useState('coa'); // 'coa' | 'partyLedger' | 'journals' | 'reports'
   const [reportSubTab, setReportSubTab] = useState('trialBalance'); // 'trialBalance' | 'pnl' | 'balanceSheet'
+  const [reportFilters, setReportFilters] = useState({ financialYear: '', fromDate: '', toDate: '' });
+  const [journalIdempotencyKey, setJournalIdempotencyKey] = useState('');
 
   const [selectedPartyId, setSelectedPartyId] = useState('');
   const [accountModal, setAccountModal] = useState(false);
@@ -50,11 +52,11 @@ export default function AccountingHub() {
 
   useEffect(() => {
     if (activeTab === 'reports') {
-      if (reportSubTab === 'trialBalance') loadTrialBalance();
-      if (reportSubTab === 'pnl') loadProfitAndLoss();
-      if (reportSubTab === 'balanceSheet') loadBalanceSheet();
+      if (reportSubTab === 'trialBalance') loadTrialBalance(reportFilters);
+      if (reportSubTab === 'pnl') loadProfitAndLoss(reportFilters);
+      if (reportSubTab === 'balanceSheet') loadBalanceSheet(reportFilters);
     }
-  }, [activeTab, reportSubTab]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTab, reportSubTab, reportFilters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleFetchPartyLedger = () => {
     if (!selectedPartyId) return toast.error('Select a party first');
@@ -74,6 +76,7 @@ export default function AccountingHub() {
   };
 
   const handleAddJvLine = () => {
+    setJournalIdempotencyKey('');
     setJvForm((prev) => ({
       ...prev,
       lines: [...prev.lines, { accountId: '', partyId: '', debitAmount: 0, creditAmount: 0, memo: '' }],
@@ -81,6 +84,7 @@ export default function AccountingHub() {
   };
 
   const handleUpdateJvLine = (idx, field, val) => {
+    setJournalIdempotencyKey('');
     setJvForm((prev) => {
       const updated = [...prev.lines];
       updated[idx] = { ...updated[idx], [field]: val };
@@ -99,7 +103,10 @@ export default function AccountingHub() {
     }
 
     try {
+      const idempotencyKey = journalIdempotencyKey || window.crypto.randomUUID();
+      setJournalIdempotencyKey(idempotencyKey);
       await addJournalEntry({
+        idempotencyKey,
         narration: jvForm.narration,
         lines: validLines.map((l) => ({
           accountId: Number(l.accountId),
@@ -110,6 +117,7 @@ export default function AccountingHub() {
         })),
       });
       toast.success('Journal Voucher posted ✓');
+      setJournalIdempotencyKey('');
       setJournalModal(false);
       setJvForm({
         narration: '',
@@ -347,6 +355,49 @@ export default function AccountingHub() {
       {/* ═══ TAB 4: FINANCIAL STATEMENTS ═══ */}
       {activeTab === 'reports' && (
         <div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 12, marginBottom: 16, padding: 16, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12 }}>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12, fontWeight: 700, color: '#475569' }}>
+              Indian financial year
+              <select
+                value={reportFilters.financialYear}
+                onChange={(e) => setReportFilters({ financialYear: e.target.value, fromDate: '', toDate: '' })}
+                style={{ padding: '9px 10px', border: '1px solid #cbd5e1', borderRadius: 8, minWidth: 150 }}
+              >
+                <option value="">All dates</option>
+                {Array.from({ length: 6 }, (_, index) => {
+                  const year = new Date().getFullYear() - (new Date().getMonth() < 3 ? 1 : 0) - index;
+                  return <option key={year} value={`${year}-${String(year + 1).slice(-2)}`}>{year}-{String(year + 1).slice(-2)}</option>;
+                })}
+              </select>
+            </label>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12, fontWeight: 700, color: '#475569' }}>
+              From
+              <input
+                type="date"
+                value={reportFilters.fromDate}
+                max={reportFilters.toDate || undefined}
+                onChange={(e) => setReportFilters({ financialYear: '', fromDate: e.target.value, toDate: reportFilters.toDate })}
+                style={{ padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 8 }}
+              />
+            </label>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12, fontWeight: 700, color: '#475569' }}>
+              To
+              <input
+                type="date"
+                value={reportFilters.toDate}
+                min={reportFilters.fromDate || undefined}
+                onChange={(e) => setReportFilters({ financialYear: '', fromDate: reportFilters.fromDate, toDate: e.target.value })}
+                style={{ padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: 8 }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => setReportFilters({ financialYear: '', fromDate: '', toDate: '' })}
+              style={{ padding: '9px 14px', border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc', color: '#475569', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Clear filters
+            </button>
+          </div>
           <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
             {[
               { key: 'trialBalance', label: '⚖️ Trial Balance' },
@@ -513,7 +564,7 @@ export default function AccountingHub() {
             <form onSubmit={handlePostJournalEntry} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700, color: '#64748b', display: 'block', marginBottom: 4 }}>Narration / Memo</label>
-                <input type="text" value={jvForm.narration} onChange={(e) => setJvForm({ ...jvForm, narration: e.target.value })} placeholder="e.g. Opening cash balance adjustment" style={{ width: '100%', padding: '10px 12px', border: '1.5px solid #cbd5e1', borderRadius: 8, fontSize: 14, boxSizing: 'border-box' }} required />
+                <input type="text" value={jvForm.narration} onChange={(e) => { setJournalIdempotencyKey(''); setJvForm({ ...jvForm, narration: e.target.value }); }} placeholder="e.g. Opening cash balance adjustment" style={{ width: '100%', padding: '10px 12px', border: '1.5px solid #cbd5e1', borderRadius: 8, fontSize: 14, boxSizing: 'border-box' }} required />
               </div>
 
               <div>

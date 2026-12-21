@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import {
   calcItemRow,
   calcPurchaseRowFromFinalAmount,
+  calcSalesRowFromFinalAmount,
   createEmptyItem,
 } from '../utils/invoice';
 import {
@@ -20,7 +21,15 @@ export function useBillCalculations() {
    * the product). Any other value (e.g. 'document-sales' for quotations,
    * challans, notes) keeps the original price handling.
    */
-  const updateItemField = useCallback((items, products, index, field, value, billType) => {
+  const updateItemField = useCallback((
+    items,
+    products,
+    index,
+    field,
+    value,
+    billType,
+    { allowSalesFinalAmount = false } = {},
+  ) => {
     const newItems = [...items];
     let item = { ...newItems[index] };
     const gstBill = billType === 'sales' || billType === 'purchase';
@@ -67,6 +76,10 @@ export function useBillCalculations() {
             purchaseCalculationMode: 'RATE',
             purchaseFinalAmount: undefined,
           }),
+          ...(billType === 'sales' && {
+            salesCalculationMode: 'RATE',
+            salesFinalAmount: undefined,
+          }),
         };
       }
     } else if (field === 'quantityUnit' && item.unitType === 'WEIGHT') {
@@ -82,6 +95,12 @@ export function useBillCalculations() {
     } else {
       if (field === 'finalAmount' && billType === 'purchase') {
         item.purchaseFinalAmount = String(value ?? '');
+      } else if (
+        field === 'finalAmount' &&
+        billType === 'sales' &&
+        allowSalesFinalAmount
+      ) {
+        item.salesFinalAmount = String(value ?? '');
       } else if (field === 'discountPercent') {
         const discountPercent = Number(value);
         item.discountPercent = Number.isFinite(discountPercent)
@@ -116,6 +135,14 @@ export function useBillCalculations() {
         item.purchaseCalculationMode = 'RATE';
         item.purchaseFinalAmount = undefined;
       }
+      if (
+        billType === 'sales' &&
+        allowSalesFinalAmount &&
+        (field === 'price' || field === 'priceType')
+      ) {
+        item.salesCalculationMode = 'RATE';
+        item.salesFinalAmount = undefined;
+      }
     }
 
     const calculated =
@@ -126,7 +153,15 @@ export function useBillCalculations() {
             { ...item, purchaseCalculationMode: 'FINAL_AMOUNT' },
             field === 'finalAmount' ? value : item.purchaseFinalAmount,
           )
-        : calcItemRow(item);
+        : billType === 'sales' &&
+            allowSalesFinalAmount &&
+            (field === 'finalAmount' ||
+              item.salesCalculationMode === 'FINAL_AMOUNT')
+          ? calcSalesRowFromFinalAmount(
+              { ...item, salesCalculationMode: 'FINAL_AMOUNT' },
+              field === 'finalAmount' ? value : item.salesFinalAmount,
+            )
+          : calcItemRow(item);
     newItems[index] = calculated;
 
     // Auto-add blank row when last row gets a product

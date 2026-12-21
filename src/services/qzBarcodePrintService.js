@@ -7,6 +7,7 @@ import {
 } from '../utils/prn4Epl';
 
 const BARCODE_PRINTER_STORAGE_KEY = 'billflow-barcode-qz-printer';
+const PRN4_IMAGE_THRESHOLD = 140;
 const TSPL_TEST_COMMANDS = [
   'SIZE 25 mm, 25 mm\n',
   'GAP 3 mm, 0 mm\n',
@@ -172,6 +173,7 @@ export async function printBarcodeLabels({ imageBase64, labels, printerName }) {
         x: 0,
         y: 0,
         quantization: 'luma',
+        threshold: PRN4_IMAGE_THRESHOLD,
       },
     },
     'P1\r\n',

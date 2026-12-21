@@ -8,12 +8,73 @@ import {
   calcPurchaseBillTotals,
   calcItemRow,
   calcQuickSaleItemRow,
+  calcSalesRowFromFinalAmount,
   getNonQuickSaleReceiptItems,
   calcPurchaseRowFromFinalAmount,
+  addScannedSaleProduct,
   filterPurchaseBillItems,
   mapLineItemsFromBill,
 } from './invoice';
 import { getDiscountedSalesPrice, round2 } from './gstPricing';
+
+describe('addScannedSaleProduct', () => {
+  test('increments an existing unbatched sales row using sales calculations', () => {
+    const items = [{ productId: '4', quantity: 2, productName: 'Tea' }];
+    const updateItemField = jest.fn((rows, _products, index, field, value) => {
+      const updated = [...rows];
+      updated[index] = { ...updated[index], [field]: value };
+      return updated;
+    });
+
+    const result = addScannedSaleProduct(
+      items,
+      [{ id: 4, name: 'Tea', sellingPrice: 12 }],
+      { id: 4, name: 'Tea', sellingPrice: 12 },
+      updateItemField,
+    );
+
+    expect(result.merged).toBe(true);
+    expect(result.items[0].quantity).toBe(3);
+    expect(updateItemField).toHaveBeenCalledWith(
+      items,
+      expect.any(Array),
+      0,
+      'quantity',
+      3,
+      'sales',
+    );
+  });
+
+  test('adds a separate row when the matching product already has a batch', () => {
+    const items = [
+      { productId: '4', quantity: 2, productName: 'Tea', productBatchId: 7 },
+      { productId: '', productName: '', quantity: 1 },
+    ];
+    const updateItemField = jest.fn((rows, _products, index, field, value) => {
+      const updated = [...rows];
+      updated[index] = { ...updated[index], [field]: value };
+      return updated;
+    });
+
+    const result = addScannedSaleProduct(
+      items,
+      [],
+      { id: 4, name: 'Tea' },
+      updateItemField,
+    );
+
+    expect(result.merged).toBe(false);
+    expect(result.items[0].quantity).toBe(2);
+    expect(updateItemField).toHaveBeenCalledWith(
+      items,
+      expect.any(Array),
+      1,
+      'productId',
+      '4',
+      'sales',
+    );
+  });
+});
 
 describe('filterPurchaseBillItems', () => {
   const billItems = [
@@ -375,6 +436,62 @@ describe('batch and quantity invoice fields', () => {
     expect(item.total).toBe(250.03);
     expect(item.discountPercent).toBe(0);
     expect(round2(baseAfterDiscount + tax)).toBe(250.03);
+  });
+
+  test('sales final amount recalculates the rate and persists its rounding discount for B2B', () => {
+    const item = calcSalesRowFromFinalAmount(
+      {
+        productId: '4',
+        productName: 'Rice',
+        quantity: 2,
+        price: 100,
+        priceType: 'WITHOUT_GST',
+        taxRate: 5,
+        discountPercent: 10,
+      },
+      '180',
+    );
+    const payload = buildSaleBillPayload({
+      billForm: { invoiceNo: 'SALE-FINAL-AMOUNT', date: '2026-12-15' },
+      customerForm: {},
+      validItems: [item],
+      partyId: 7,
+      products: [{ id: 4, name: 'Rice', sellingPrice: 100, sellingPriceType: 'WITHOUT_GST' }],
+      billType: 'B2B',
+    });
+
+    expect(item).toMatchObject({
+      price: 95.24,
+      total: 180,
+      discountAmount: 19.05,
+      salesCalculationMode: 'FINAL_AMOUNT',
+    });
+    expect(payload.items[0]).toMatchObject({
+      price: 95.24,
+      discountAmount: 19.05,
+      discountPercentage: 10,
+    });
+  });
+
+  test('inclusive-GST sales amount remains exact when unit-rate rounding would otherwise shift it', () => {
+    const item = calcSalesRowFromFinalAmount(
+      {
+        productId: '4',
+        productName: 'Notebook',
+        quantity: 3,
+        price: 35,
+        priceType: 'WITH_GST',
+        taxRate: 5,
+        discountPercent: 0,
+      },
+      '104.99',
+    );
+
+    expect(item).toMatchObject({
+      price: 35.01,
+      discountAmount: 0.03,
+      total: 104.99,
+    });
   });
 
   test('editing a globally discounted purchase restores supplier line totals', () => {
@@ -911,6 +1028,51 @@ describe('batch and quantity invoice fields', () => {
     expect(payload.items[0]).not.toHaveProperty('offerId');
     expect(payload.items[0]).not.toHaveProperty('offerName');
     expect(payload.items[0]).not.toHaveProperty('freeQuantity');
+  });
+
+  test('B2B sales payload persists the entered rate even when a batch is selected', () => {
+    const item = {
+      productId: '8',
+      productName: 'Tomato',
+      quantity: 2,
+      productBatchId: 12,
+      price: 37.5,
+      priceType: 'WITH_GST',
+    };
+
+    const payload = buildSaleBillPayload({
+      billForm: { invoiceNo: 'INV-B2B-RATE', date: '2025-01-01', items: [item] },
+      customerForm: {},
+      validItems: [item],
+      products: [{ id: 8, name: 'Tomato', sellingPrice: 45 }],
+      billType: 'B2B',
+    });
+
+    expect(payload.items[0]).toMatchObject({
+      batchId: 12,
+      price: 37.5,
+      priceType: 'WITH_GST',
+    });
+  });
+
+  test('B2C sales payload does not send the B2B-only entered rate override', () => {
+    const item = {
+      productId: '8',
+      productName: 'Tomato',
+      quantity: 2,
+      productBatchId: 12,
+      price: 37.5,
+      priceType: 'WITH_GST',
+    };
+
+    const payload = buildSaleBillPayload({
+      billForm: { invoiceNo: 'INV-B2C-RATE', date: '2025-01-01', items: [item] },
+      customerForm: {},
+      validItems: [item],
+      products: [{ id: 8, name: 'Tomato', sellingPrice: 45 }],
+    });
+
+    expect(payload.items[0]).not.toHaveProperty('price');
   });
 
   test('sales payload sends entered quantity and batch ID only', () => {

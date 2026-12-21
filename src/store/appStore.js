@@ -181,8 +181,12 @@ const useAppStore = create((set, get) => ({
   },
   addParty: async (party) => {
     const saved = await addPartiesAPI(party);
-    set((s) => ({ parties: [...s.parties, saved?.data ?? saved] }));
-    return saved?.data ?? saved;
+    const createdParty = saved?.data ?? saved;
+    if (!createdParty?.id && !createdParty?._id) {
+      throw new Error("Party creation did not return a saved party.");
+    }
+    set((s) => ({ parties: [...s.parties, createdParty] }));
+    return createdParty;
   },
   updateParty: async (id, data) => {
     await updatePartiesAPI(id, data);

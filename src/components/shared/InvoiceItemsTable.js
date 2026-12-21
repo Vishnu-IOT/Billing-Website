@@ -13,7 +13,11 @@ import {
   getDiscountedSalesPrice,
   getProductPricing,
 } from '../../utils/gstPricing';
-import { getProductBaseUnit, isWeightProduct } from '../../utils/quantityUnits';
+import {
+  getProductBaseUnit,
+  isWeightProduct,
+  normalizeWeightQuantity,
+} from '../../utils/quantityUnits';
 import BatchSelector from './BatchSelector';
 import DateInput from './DateInput';
 
@@ -35,6 +39,8 @@ function applyBatchSelection(onUpdate, idx, batch, side, products, item) {
         'salePrice',
         getDiscountedSalesPrice(product),
       );
+    } else {
+      onUpdate(idx, 'salePrice', saved.price);
     }
     onUpdate(idx, 'mrp', Number(product?.MRP ?? product?.mrp) || 0);
     onUpdate(
@@ -52,6 +58,19 @@ function applyBatchSelection(onUpdate, idx, batch, side, products, item) {
   if (side !== 'purchase' && batch.discount !== undefined) {
     onUpdate(idx, 'discountPercent', batch.discount);
   }
+  if (side === 'sales') {
+    if (price !== undefined && price !== null) {
+      onUpdate(idx, 'salePrice', price);
+    }
+    const product = findProduct(products, item.productId);
+    onUpdate(
+      idx,
+      'priceType',
+      batch.sellingPriceType ||
+        batch.priceType ||
+        getProductPricing(product, 'sales').priceType,
+    );
+  }
   if (batch.gstPercentage !== undefined) {
     onUpdate(idx, 'taxRate', batch.gstPercentage);
   }
@@ -67,6 +86,24 @@ function applyBatchSelection(onUpdate, idx, batch, side, products, item) {
   }
 }
 
+function getBatchIdsUsedElsewhere(items, rowIndex, productId) {
+  return items
+    .filter(
+      (item, index) =>
+        index !== rowIndex &&
+        String(item.productId) === String(productId) &&
+        item.productBatchId,
+    )
+    .map((item) => String(item.productBatchId));
+}
+
+function getRequestedBatchQuantity(item, products) {
+  if (!isWeightProduct(findProduct(products, item.productId))) {
+    return item.quantity;
+  }
+  return normalizeWeightQuantity(item.quantity, item.quantityUnit || 'KG');
+}
+
 // Price mode a line is using: its own override, else the product's saved mode.
 function effectivePriceType(item, products, side) {
   return (
@@ -76,7 +113,17 @@ function effectivePriceType(item, products, side) {
 }
 
 // Rate + GST price-mode dropdown in one input group (sales / purchase bills).
-function PriceWithMode({ item, products, side, onUpdate, idx, inputClass, selectClass }) {
+function PriceWithMode({
+  item,
+  products,
+  side,
+  onUpdate,
+  idx,
+  inputClass,
+  selectClass,
+  partyId,
+  matchPurchaseColumns,
+}) {
   const weightProduct = isWeightProduct(findProduct(products, item.productId));
   const priceInput = (
     <input
@@ -93,6 +140,14 @@ function PriceWithMode({ item, products, side, onUpdate, idx, inputClass, select
     <div className="price-input-group">
       {side === 'purchase' ? (
         <BatchPriceHistory productId={item.productId} priceType="purchase">
+          {priceInput}
+        </BatchPriceHistory>
+      ) : matchPurchaseColumns && partyId ? (
+        <BatchPriceHistory
+          productId={item.productId}
+          priceType="sales"
+          partyId={partyId}
+        >
           {priceInput}
         </BatchPriceHistory>
       ) : priceInput}
@@ -164,6 +219,8 @@ export function InvoiceItemsTable({
   onAddItem,
   gstPricing = false,
   priceSide = 'sales',
+  matchPurchaseColumns = false,
+  partyId = '',
   taxType = null,
   onBarcodeScan,
   onCreateMissingBarcode,
@@ -177,8 +234,10 @@ export function InvoiceItemsTable({
 
   const activeColumns = columns.filter(
     (column) =>
-      (column.visible || (priceSide === 'purchase' && column.id === 'total')) &&
-      (priceSide === 'purchase'
+      (column.visible ||
+        ((priceSide === 'purchase' || matchPurchaseColumns) &&
+          column.id === 'total')) &&
+      (priceSide === 'purchase' || matchPurchaseColumns
         ? true
         : column.id !== 'freeQuantity' &&
           column.id !== 'mrp' &&
@@ -221,6 +280,8 @@ export function InvoiceItemsTable({
           activeColumns={activeColumns}
           gstPricing={gstPricing}
           priceSide={priceSide}
+          matchPurchaseColumns={matchPurchaseColumns}
+          partyId={partyId}
           taxType={taxType}
           onBarcodeScan={onBarcodeScan}
           onCreateMissingBarcode={onCreateMissingBarcode}
@@ -237,6 +298,8 @@ export function InvoiceItemsTable({
           activeColumns={activeColumns}
           gstPricing={gstPricing}
           priceSide={priceSide}
+          matchPurchaseColumns={matchPurchaseColumns}
+          partyId={partyId}
           taxType={taxType}
           onBarcodeScan={onBarcodeScan}
           onCreateMissingBarcode={onCreateMissingBarcode}
@@ -321,6 +384,8 @@ function DesktopTable({
   activeColumns,
   gstPricing,
   priceSide,
+  matchPurchaseColumns,
+  partyId,
   taxType,
   onBarcodeScan,
   onCreateMissingBarcode,
@@ -348,11 +413,17 @@ function DesktopTable({
             categories={categories}
             brands={brands}
             value={item.productId}
-            onBarcodeScan={priceSide === 'purchase' ? onBarcodeScan : undefined}
+            onBarcodeScan={
+              priceSide === 'purchase' || matchPurchaseColumns
+                ? onBarcodeScan
+                : undefined
+            }
             onCreateMissingBarcode={
               priceSide === 'purchase' ? onCreateMissingBarcode : undefined
             }
-            autoFocus={priceSide === 'purchase' && idx === 0}
+            autoFocus={
+              (priceSide === 'purchase' || matchPurchaseColumns) && idx === 0
+            }
             onChange={(productId) => {
               onUpdate(idx, 'productId', productId);
             }}
@@ -459,6 +530,8 @@ function DesktopTable({
             products={products}
             inputClass="invoice-input"
           />
+        ) : matchPurchaseColumns ? (
+          <span aria-label="Free quantity not applicable to sales">—</span>
         ) : null;
       case 'unit':
         if (isWeightProduct(findProduct(products, item.productId))) {
@@ -502,6 +575,8 @@ function DesktopTable({
               idx={idx}
               inputClass="invoice-input"
               selectClass="invoice-select"
+              partyId={partyId}
+              matchPurchaseColumns={matchPurchaseColumns}
             />
           );
         }
@@ -527,8 +602,8 @@ function DesktopTable({
             placeholder="Price"
           />
         );
-      case 'mrp':
-        return (
+      case 'mrp': {
+        const mrpInput = (
           <input
             className="invoice-input"
             style={{ width: '100%' }}
@@ -540,6 +615,12 @@ function DesktopTable({
             placeholder="MRP"
           />
         );
+        return matchPurchaseColumns ? (
+          <BatchPriceHistory productId={item.productId} priceType="purchase">
+            {mrpInput}
+          </BatchPriceHistory>
+        ) : mrpInput;
+      }
       case 'salesPrice': {
         const product = findProduct(products, item.productId);
         const priceMode = getProductPricing(product, 'sales').priceType;
@@ -720,6 +801,27 @@ function DesktopTable({
             />
           );
         }
+        if (matchPurchaseColumns) {
+          return (
+            <input
+              className="invoice-input"
+              style={{ width: '100%', textAlign: 'right', fontWeight: 600 }}
+              type="number"
+              min="0"
+              step="0.01"
+              onWheel={(e) => e.target.blur()}
+              value={
+                item.productId
+                  ? item.salesFinalAmount ?? item.total ?? ''
+                  : ''
+              }
+              onChange={(e) => onUpdate(idx, 'finalAmount', e.target.value)}
+              placeholder={gstPricing ? 'Final amount incl. GST' : 'Final amount'}
+              aria-label={`Final sales amount ${gstPricing ? 'including GST' : 'without GST'} for ${item.productName || 'item'}`}
+              title="Enter the final line amount"
+            />
+          );
+        }
         return (
           <div
             style={{
@@ -798,7 +900,8 @@ function DesktopTable({
               >
                 {priceSide === 'purchase' && col.id === 'quantity'
                   ? 'Paid Qty'
-                  : priceSide === 'purchase' && col.id === 'total'
+                  : (priceSide === 'purchase' || matchPurchaseColumns) &&
+                      col.id === 'total'
                     ? 'Final Amount'
                     : col.label}
               </th>
@@ -818,19 +921,32 @@ function DesktopTable({
                   }}
                 >
                   {renderCell(col, item, idx)}
-                  {priceSide === 'purchase' && col.id === 'productName' && (
+                  {(priceSide === 'purchase' || matchPurchaseColumns) &&
+                    col.id === 'productName' && (
                     <div className="purchase-batch-selector">
                       {item.productId && (
                         <BatchSelector
                           productId={item.productId}
-                          side="purchase"
+                          side={priceSide}
                           value={item.productBatchId}
+                          autoSelectFirst={matchPurchaseColumns}
+                          allowUnavailableSelection={matchPurchaseColumns}
+                          excludeIds={getBatchIdsUsedElsewhere(
+                            items,
+                            idx,
+                            item.productId,
+                          )}
+                          requestedQuantity={
+                            priceSide === 'sales'
+                              ? getRequestedBatchQuantity(item, products)
+                              : undefined
+                          }
                           onSelect={(batch) =>
                             applyBatchSelection(
                               onUpdate,
                               idx,
                               batch,
-                              'purchase',
+                              priceSide,
                               products,
                               item,
                             )
@@ -870,6 +986,8 @@ function MobileItems({
   activeColumns,
   gstPricing,
   priceSide,
+  matchPurchaseColumns,
+  partyId,
   taxType,
   onBarcodeScan,
   onCreateMissingBarcode,
@@ -943,13 +1061,51 @@ function MobileItems({
               categories={categories}
               brands={brands}
               value={item.productId}
-              onBarcodeScan={priceSide === 'purchase' ? onBarcodeScan : undefined}
+              onBarcodeScan={
+                priceSide === 'purchase' || matchPurchaseColumns
+                  ? onBarcodeScan
+                  : undefined
+              }
               onCreateMissingBarcode={
                 priceSide === 'purchase' ? onCreateMissingBarcode : undefined
               }
-              autoFocus={priceSide === 'purchase' && idx === 0}
+              autoFocus={
+                (priceSide === 'purchase' || matchPurchaseColumns) && idx === 0
+              }
               onChange={(productId) => onUpdate(idx, 'productId', productId)}
             />
+            {matchPurchaseColumns && item.productId && (
+              <div style={{ marginTop: 'var(--sp-2)' }}>
+                <label className="form-label">Product Batch</label>
+                <BatchSelector
+                  productId={item.productId}
+                  side={priceSide}
+                  value={item.productBatchId}
+                  autoSelectFirst={matchPurchaseColumns}
+                  allowUnavailableSelection={matchPurchaseColumns}
+                  excludeIds={getBatchIdsUsedElsewhere(
+                    items,
+                    idx,
+                    item.productId,
+                  )}
+                  requestedQuantity={
+                    priceSide === 'sales'
+                      ? getRequestedBatchQuantity(item, products)
+                      : undefined
+                  }
+                  onSelect={(batch) =>
+                    applyBatchSelection(
+                      onUpdate,
+                      idx,
+                      batch,
+                      priceSide,
+                      products,
+                      item,
+                    )
+                  }
+                />
+              </div>
+            )}
           </div>
 
           <div
@@ -961,6 +1117,14 @@ function MobileItems({
             }}
           >
             {inputCols.map((col) => {
+              if (col.id === 'freeQuantity' && matchPurchaseColumns) {
+                return (
+                  <div className="form-group" key={col.id}>
+                    <label className="form-label">{col.label}</label>
+                    <span aria-label="Free quantity not applicable to sales">—</span>
+                  </div>
+                );
+              }
               if (col.id === 'quantity' && priceSide === 'purchase') {
                 return (
                   <div className="form-group" key={col.id}>
@@ -1095,7 +1259,35 @@ function MobileItems({
                       idx={idx}
                       inputClass="form-input"
                       selectClass="form-select"
+                      partyId={partyId}
+                      matchPurchaseColumns={matchPurchaseColumns}
                     />
+                  </div>
+                );
+              }
+              if (col.id === 'mrp') {
+                const mrpInput = (
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    onWheel={(e) => e.target.blur()}
+                    value={item.mrp || ''}
+                    onChange={(e) => onUpdate(idx, 'mrp', e.target.value)}
+                    placeholder="MRP"
+                  />
+                );
+                return (
+                  <div className="form-group" key={col.id}>
+                    <label className="form-label">{col.label}</label>
+                    {matchPurchaseColumns ? (
+                      <BatchPriceHistory
+                        productId={item.productId}
+                        priceType="purchase"
+                      >
+                        {mrpInput}
+                      </BatchPriceHistory>
+                    ) : mrpInput}
                   </div>
                 );
               }
@@ -1353,13 +1545,13 @@ function MobileItems({
                 }}
               >
                 <span>
-                  {priceSide === 'purchase'
+                  {priceSide === 'purchase' || matchPurchaseColumns
                     ? gstPricing
                       ? 'Final amount (incl. GST):'
                       : 'Final amount:'
                     : 'Total:'}
                 </span>
-                {priceSide === 'purchase' ? (
+                {priceSide === 'purchase' || matchPurchaseColumns ? (
                   <input
                     className="form-input"
                     style={{ maxWidth: 180, textAlign: 'right', fontWeight: 700 }}
@@ -1369,12 +1561,14 @@ function MobileItems({
                     onWheel={(e) => e.target.blur()}
                     value={
                       item.productId
-                        ? item.purchaseFinalAmount ?? item.total ?? ''
+                        ? priceSide === 'purchase'
+                          ? item.purchaseFinalAmount ?? item.total ?? ''
+                          : item.salesFinalAmount ?? item.total ?? ''
                         : ''
                     }
                     onChange={(e) => onUpdate(idx, 'finalAmount', e.target.value)}
                     placeholder="0.00"
-                    aria-label={`Final purchase amount ${gstPricing ? 'including GST' : 'without GST'} for ${item.productName || 'item'}`}
+                    aria-label={`Final ${priceSide === 'purchase' ? 'purchase' : 'sales'} amount ${gstPricing ? 'including GST' : 'without GST'} for ${item.productName || 'item'}`}
                   />
                 ) : (
                   <span>{formatCurrency(item.total || 0)}</span>

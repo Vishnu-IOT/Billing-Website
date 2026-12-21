@@ -96,14 +96,16 @@ export function ProductSelector({
       setHighlightedIndex(-1);
       setScanStatus({
         type: 'success',
-        message: `${productName}${variantName} added to purchase items`,
+        message: `${productName}${variantName} added to invoice items`,
       });
     } catch (error) {
       const barcode = search.trim();
       setScanStatus({
         type: error.status === 404 ? 'notFound' : 'error',
         message: error.status === 404
-          ? 'Product not found. Would you like to create this product?'
+          ? onCreateMissingBarcode
+            ? 'Product not found. Would you like to create this product?'
+            : 'No product found for this barcode.'
           : error.message || 'Barcode lookup failed',
       });
       setMissingBarcode(error.status === 404 ? barcode : '');
