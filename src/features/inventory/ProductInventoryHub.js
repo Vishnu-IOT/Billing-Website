@@ -19,7 +19,9 @@ import {
   getProductInventoryMetrics,
 } from './productInventoryMetrics';
 import {
+  calculatePackSellingPrice,
   convertPackQuantity,
+  isGramPackUnit,
   packQuantityToKilograms,
 } from './productPackUnits';
 import {
@@ -76,7 +78,7 @@ const emptyPackConfigurationForm = {
   rawMaterialProductId: '',
   finishedProductId: '',
   rawQuantityPerPack: '',
-  rawQuantityUnit: 'G',
+  rawQuantityUnit: 'GRAM',
   inventoryType: 'FINISHED_GOOD',
   allowDirectSale: true,
   isActive: true,
@@ -648,7 +650,7 @@ export default function ProductInventoryHub() {
     configurationForm.rawQuantityUnit,
   );
   const packConsumptionPreview = Number(configurationForm.rawQuantityPerPack) > 0
-    ? `${configurationForm.rawQuantityPerPack} ${configurationForm.rawQuantityUnit === 'GRAM' ? 'g' : 'kg'} (${Number(rawQuantityKgPreview).toFixed(3)} KG)`
+    ? `${configurationForm.rawQuantityPerPack} ${isGramPackUnit(configurationForm.rawQuantityUnit) ? 'g' : 'kg'} (${Number(rawQuantityKgPreview).toFixed(3)} KG)`
     : '—';
   const rawBatchOptions = useMemo(
     () => rawBatches.map((batch) => ({
@@ -717,6 +719,23 @@ export default function ProductInventoryHub() {
   const selectedSourceBatch = rawBatches.find(
     (batch) => Number(batch.id) === Number(packingForm.sourceProductBatchId),
   );
+  const selectedRawProduct = productById.get(Number(packingForm.rawMaterialProductId));
+  const rawSalePricePerKilogram = [
+    selectedSourceBatch?.salePrice,
+    selectedSourceBatch?.sellingPrice,
+    selectedRawProduct?.salesPrice,
+    selectedRawProduct?.sellingPrice,
+  ].find((price) =>
+    price !== null &&
+    price !== undefined &&
+    price !== '' &&
+    Number.isFinite(Number(price)),
+  );
+  const suggestedPackSalePrice = (configuration) =>
+    calculatePackSellingPrice(
+      rawSalePricePerKilogram,
+      configuration.rawQuantityPerPack,
+    );
   const plannedMaterialQuantity = outputConfigurations.reduce((total, configuration) => {
     const quantity = Number(outputValues[configuration.finishedProductId]?.quantity || 0);
     return total + quantity * Number(configuration.rawQuantityPerPack || 0);
@@ -920,12 +939,31 @@ export default function ProductInventoryHub() {
       setError('The selected source batch does not have enough available stock for these outputs and wastage.');
       return;
     }
-    const outputs = outputConfigurations
-      .map((configuration) => {
-        const values = outputValues[configuration.finishedProductId] || {};
-        const quantity = Number(values.quantity || 0);
-        const product = configuration.finishedProduct || productById.get(Number(configuration.finishedProductId));
-        if (quantity <= 0) return null;
+    const outputRows = outputConfigurations.map((configuration) => {
+      const values = outputValues[configuration.finishedProductId] || {};
+      const quantity = Number(values.quantity || 0);
+      const product = configuration.finishedProduct ||
+        productById.get(Number(configuration.finishedProductId));
+      const configuredSalePrice = values.salePrice === undefined
+        ? suggestedPackSalePrice(configuration) ??
+          product?.salesPrice ??
+          product?.sellingPrice
+        : values.salePrice;
+      const salePrice = configuredSalePrice === ''
+        ? NaN
+        : Number(configuredSalePrice);
+      return { configuration, values, quantity, product, salePrice };
+    });
+    const invalidPrice = outputRows.find(({ quantity, salePrice }) =>
+      quantity > 0 && (!Number.isFinite(salePrice) || salePrice < 0),
+    );
+    if (invalidPrice) {
+      setError(`Enter a valid selling price for ${productName(invalidPrice.product)}.`);
+      return;
+    }
+    const outputs = outputRows
+      .filter(({ quantity }) => quantity > 0)
+      .map(({ configuration, values, quantity, product, salePrice }) => {
         return {
           finishedProductId: Number(configuration.finishedProductId),
           quantity,
@@ -935,10 +973,9 @@ export default function ProductInventoryHub() {
           mfgDate: values.mfgDate || packingForm.productionDate,
           expiryDate: values.expiryDate || null,
           mrp: values.mrp === '' ? undefined : Number(values.mrp),
-          salePrice: values.salePrice === '' ? undefined : Number(values.salePrice),
+          salePrice,
         };
-      })
-      .filter(Boolean);
+      });
     if (!outputs.length) {
       setError('Enter an output quantity for at least one finished SKU.');
       return;
@@ -2234,7 +2271,7 @@ export default function ProductInventoryHub() {
                 <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 10px', borderBottom: '1px solid #e4e8ed' }}>
                   <div>
                     <h2 style={{ margin: 0, color: '#253247', fontSize: 14 }}>Section B · Finished Product Outputs</h2>
-                    <p style={{ margin: '3px 0 0', color: '#687588', fontSize: 12 }}>Each SKU carries independent MRP, Selling Price, and Expiry Date.</p>
+                    <p style={{ margin: '3px 0 0', color: '#687588', fontSize: 12 }}>Suggested Selling Price uses the bulk price per KG × pack size; you can edit it for each SKU.</p>
                   </div>
                   <button
                     type="button"
@@ -2335,7 +2372,13 @@ export default function ProductInventoryHub() {
                                   type="number"
                                   min="0"
                                   step="0.01"
-                                  value={values.salePrice ?? product?.salesPrice ?? ''}
+                                  value={
+                                    values.salePrice ??
+                                    suggestedPackSalePrice(configuration) ??
+                                    product?.salesPrice ??
+                                    product?.sellingPrice ??
+                                    ''
+                                  }
                                   onChange={(event) => setOutputValue(configuration.finishedProductId, 'salePrice', event.target.value)}
                                   style={{ ...packingInputStyle, width: 72, minHeight: 30, padding: '4px 6px', textAlign: 'center' }}
                                 />
@@ -2588,8 +2631,8 @@ export default function ProductInventoryHub() {
                     <input
                       required
                       type="number"
-                      min={configurationForm.rawQuantityUnit === 'GRAM' ? '1' : '0.001'}
-                      step={configurationForm.rawQuantityUnit === 'GRAM' ? '1' : '0.001'}
+                      min={isGramPackUnit(configurationForm.rawQuantityUnit) ? '1' : '0.001'}
+                      step={isGramPackUnit(configurationForm.rawQuantityUnit) ? '1' : '0.001'}
                       value={configurationForm.rawQuantityPerPack}
                       onChange={(event) => setConfigurationForm((current) => ({
                         ...current,

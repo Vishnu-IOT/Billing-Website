@@ -33,6 +33,7 @@ const SalesReport = lazy(() => import('../features/reports/SalesReport'));
 const PurchaseReport = lazy(() => import('../features/reports/PurchaseReport'));
 const StockReport = lazy(() => import('../features/reports/StockReport'));
 const PaymentIn = lazy(() => import('../features/payments/PaymentIn'));
+const B2CCredit = lazy(() => import('../features/payments/B2CCredit'));
 const PaymentOut = lazy(() => import('../features/payments/PaymentOut'));
 const ProductTable = lazy(() => import('../features/products/ProductTable'));
 const Settings = lazy(() => import('../features/settings/Settings'));
@@ -275,6 +276,14 @@ function renderPage(page, searchParams, isAuthenticated) {
           </RoleGuard>
         </ProtectedRoute>
       );
+    case 'b2c-credit':
+      return (
+        <ProtectedRoute>
+          <RoleGuard allowedRoles={['OWNER', 'STAFF']}>
+            <B2CCredit />
+          </RoleGuard>
+        </ProtectedRoute>
+      );
     case 'payment-out':
       return (
         <ProtectedRoute>
@@ -429,7 +438,8 @@ const ALL_MORE_ITEMS = [
   { key: 'stock-report', label: 'Stock Report', permission: 'reports.business.view' },
   { key: 'shift-management', label: 'Shift Management', permission: 'shifts.management.view' },
   { key: 'quick-sales', label: 'Quick Sale Review', permission: 'quick-sales.aliases.view' },
-  { key: 'payment-in', label: 'Payment In', permission: 'payments.receipts.view' },
+  { key: 'payment-in', label: 'B2B Payment In', permission: 'payments.receipts.view' },
+  { key: 'b2c-credit', label: 'B2C Customer Credit', permission: 'payments.receipts.view' },
   {
     key: 'payment-out',
     label: 'Payment Out',

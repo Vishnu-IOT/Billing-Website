@@ -39,6 +39,11 @@ function balanceDue(bill) {
   return Math.max(total - paid, 0);
 }
 
+function isB2BBill(bill) {
+  const billType = String(bill?.bill_type || bill?.billType || "").toUpperCase();
+  return billType ? billType === "B2B" : Boolean(bill?.partyId || bill?.Party?.id);
+}
+
 const EMPTY_FORM = {
   partyId: "",
   billId: "",
@@ -85,6 +90,7 @@ export default function PaymentIn() {
   // ── Bills filtered by selected party for bill dropdown ──
   const selectedPartyBills = useMemo(() => {
     const isOutstanding = (bill) =>
+      isB2BBill(bill) &&
       !["paid", "cancelled"].includes(String(bill.paymentStatus || "").toLowerCase());
     if (!form.partyId)
       return saleBills.filter(isOutstanding);
@@ -119,7 +125,7 @@ export default function PaymentIn() {
     0,
   );
   const pendingBills = saleBills.filter(
-    (b) => b.paymentStatus?.toLowerCase() === "unpaid",
+    (b) => isB2BBill(b) && b.paymentStatus?.toLowerCase() === "unpaid",
   );
   const totalPending = pendingBills.reduce(
     (s, b) => s + parseInt(b.totalAmount || 0),
@@ -425,9 +431,9 @@ export default function PaymentIn() {
       {/* Page Header */}
       <div className="page-header">
         <div className="page-header__left">
-          <h1>Payments In</h1>
+          <h1>B2B Payment In</h1>
           <p className="page-header__sub">
-            Track incoming payments received from customers
+            Record and review receipts from business parties separately from B2C customer credit.
           </p>
         </div>
         <Button variant="primary" icon={<FiPlus />} onClick={openModal}>

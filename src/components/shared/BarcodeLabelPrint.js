@@ -26,11 +26,17 @@ const MAX_LABELS_PER_JOB = 2000;
 const LABELS_PER_ROW = PRN4_LAYOUT.columns.length;
 const SHOW_PNG_DEBUG_TOOLS = process.env.NODE_ENV !== 'production';
 const PRN4_TEXT_COMPARISON_VARIANTS = [
-  { name: 'A (current grayscale)', options: {} },
-  { name: 'B (text threshold 127)', options: { textThreshold: 127 } },
   {
-    name: 'C (Segoe UI, text threshold 140)',
-    options: { textThreshold: 140, typeface: 'segoe-ui' },
+    name: 'A (current typeface, grayscale)',
+    options: { typeface: 'current', textThreshold: null },
+  },
+  {
+    name: 'B (reference fonts, threshold 140)',
+    options: { typeface: 'arial-black', textThreshold: 140 },
+  },
+  {
+    name: 'C (reference fonts, threshold 155)',
+    options: { typeface: 'arial-black', textThreshold: 155 },
   },
 ];
 const dotsToMm = (dots) => Number((dots * 25.4 / PRN4_LAYOUT.dpi).toFixed(4));
@@ -255,10 +261,10 @@ const LABEL_PREVIEW_STYLES = `
     padding: 12px 14px;
   }
   .barcode-label-print__copy-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(88px, 100px);
+    align-items: end;
+    gap: 8px;
     min-width: 0;
     padding: 9px 10px;
     border: 1px solid var(--border);
@@ -267,22 +273,43 @@ const LABEL_PREVIEW_STYLES = `
     font-size: var(--fs-sm);
   }
   .barcode-label-print__copy-name {
+    grid-column: 1 / -1;
+    min-width: 0;
     overflow: hidden;
     font-weight: var(--fw-semibold);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .barcode-label-print__copy-control {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex: 0 0 auto;
+    display: grid;
+    min-width: 0;
+    gap: 4px;
     color: var(--text-muted);
     font-size: var(--fs-xs);
   }
+  .barcode-label-print__copy-control--batch {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .barcode-label-print__copy-control--copies {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .barcode-label-print__copy-control select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 34px;
+    padding: 5px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font: inherit;
+  }
   .barcode-label-print__copy-row input {
     box-sizing: border-box;
-    width: 68px;
+    width: 100%;
     min-height: 34px;
     padding: 5px 7px;
     border: 1px solid var(--border);
@@ -458,7 +485,7 @@ const LABEL_PREVIEW_STYLES = `
     width: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.width)}mm;
     height: ${dotsToMm(PRN4_LAYOUT.textBoxes.store.height)}mm;
     color: #000;
-    font-family: Georgia, 'Times New Roman', serif;
+    font-family: Georgia, "Times New Roman", serif;
     font-size: 5.5pt;
     font-weight: 500;
     line-height: 0.9;
@@ -481,7 +508,7 @@ const LABEL_PREVIEW_STYLES = `
     color: #000;
     font-family: "Arial Black", Arial, Helvetica, sans-serif;
     font-size: 5pt;
-    font-weight: 900;
+    font-weight: normal;
     line-height: 0.95;
     text-align: center;
     text-transform: uppercase;
@@ -511,14 +538,10 @@ const LABEL_PREVIEW_STYLES = `
     color: #000;
     font-family: Arial, Helvetica, sans-serif;
     font-size: 4.5pt;
+    font-weight: 500;
     line-height: 0.95;
     text-align: center;
     white-space: nowrap;
-  }
-  .barcode-label__mrp-value {
-    text-decoration-line: line-through;
-    text-decoration-color: #000;
-    text-decoration-thickness: 0.25px;
   }
   .barcode-label__selling-price {
     top: ${dotsToMm(PRN4_LAYOUT.y.price)}mm;
@@ -528,7 +551,7 @@ const LABEL_PREVIEW_STYLES = `
     color: #000;
     font-family: "Arial Black", Arial, Helvetica, sans-serif;
     font-size: 6pt;
-    font-weight: 900;
+    font-weight: normal;
     line-height: 0.95;
     text-align: center;
     white-space: nowrap;
@@ -856,7 +879,11 @@ export default function BarcodeLabelPrint({
   };
   const batchSelectionsComplete =
     preparedProducts.length > 0 &&
-    preparedProducts.every((product) => Boolean(selectedBatchForProduct(product)));
+    preparedProducts.every((product) => {
+      const productId = productIdOf(product);
+      const batches = batchOptionsByProduct[productId] || [];
+      return batches.length === 0 || Boolean(selectedBatchForProduct(product));
+    });
 
   const validCopies = preparedProducts.every((item) => {
     const count = Number(copiesByProduct[productIdOf(item)] ?? defaultCopies);
@@ -1064,7 +1091,7 @@ export default function BarcodeLabelPrint({
   async function handlePrint(calibrationOnly = false) {
     if (printing || !printLabels.length) return;
     if (!batchSelectionsComplete) {
-      setPrintError('Select an available batch for every product before printing.');
+      setPrintError('Select an available batch for each product that has batch options.');
       return;
     }
     if (calibrationOnly && preparedProducts.length < LABELS_PER_ROW) {
@@ -1143,7 +1170,6 @@ export default function BarcodeLabelPrint({
     printLabels.length <= MAX_LABELS_PER_JOB &&
     printLabels.length > 0;
   const canPrintCalibration = canPrint && preparedProducts.length >= LABELS_PER_ROW;
-  const calibrationRequired = preparedProducts.length >= LABELS_PER_ROW;
   const printerStatus = qzConnecting
     ? 'Connecting to QZ Tray'
     : qzError
@@ -1346,7 +1372,7 @@ export default function BarcodeLabelPrint({
                   <span className="barcode-label-print__copy-name" title={item.name}>
                     {item.name}
                   </span>
-                  <label className="barcode-label-print__copy-control">
+                  <label className="barcode-label-print__copy-control barcode-label-print__copy-control--batch">
                     Batch
                     <select
                       value={selectedBatchId}
@@ -1376,7 +1402,7 @@ export default function BarcodeLabelPrint({
                       })}
                     </select>
                   </label>
-                  <label className="barcode-label-print__copy-control">
+                  <label className="barcode-label-print__copy-control barcode-label-print__copy-control--copies">
                     Copies
                     <input
                       type="number"
@@ -1390,7 +1416,7 @@ export default function BarcodeLabelPrint({
                   </label>
                   {!batchLoading && batches.length === 0 && (
                     <span className="barcode-label-print__copy-name" role="status">
-                      No available, unexpired batch
+                      No available batch; product default prices will be used
                     </span>
                   )}
                 </div>
@@ -1438,7 +1464,7 @@ export default function BarcodeLabelPrint({
       )}
       {preparedProducts.length > 0 && preparedProducts.length < LABELS_PER_ROW && (
         <div className="barcode-label-print__message">
-          A calibration row needs four different products. Jobs with fewer products can print directly without calibration.
+          Print All Labels works directly. An optional calibration row requires four different products.
         </div>
       )}
       {calibrationPrinted && (
@@ -1626,7 +1652,7 @@ export default function BarcodeLabelPrint({
               )}
             </div>
             <p className="barcode-label-print__note">
-              Comparison order: A is current grayscale; B thresholds text pixels at 127; C uses Segoe UI with text threshold 140. All three use the same first four products and unchanged QR artwork.
+              Comparison order: A uses the original typeface; B uses the reference styling with threshold 140; C uses the same styling with threshold 155. The reference keeps the serif store name and regular MRP while bolding product names and selling prices; QR artwork is unchanged.
             </p>
             {textComparisonError && (
               <div role="alert" className="barcode-label-print__message barcode-label-print__error">
@@ -1660,10 +1686,8 @@ export default function BarcodeLabelPrint({
       <div className="barcode-label-print__actions">
         <p className="barcode-label-print__action-note">
           {calibrationConfirmed
-            ? 'Calibration verified. Bulk printing is ready.'
-            : calibrationRequired
-              ? 'Print and verify one calibration row before bulk printing.'
-              : 'Calibration is unavailable for fewer than four products; printing can proceed directly.'}
+            ? 'Calibration verified. You can print all selected labels.'
+            : 'Print All Labels works directly; the calibration row is optional.'}
         </p>
         <div className="barcode-label-print__action-buttons">
           <Button variant="secondary" onClick={onClose}>Close</Button>
@@ -1679,11 +1703,7 @@ export default function BarcodeLabelPrint({
             variant="primary"
             icon={<FiPrinter />}
             onClick={() => handlePrint()}
-            disabled={
-              !canPrint ||
-              (calibrationRequired && !calibrationConfirmed) ||
-              printing
-            }
+            disabled={!canPrint || printing}
           >
             {printing ? 'Sending…' : 'Print All Labels'}
           </Button>

@@ -3,11 +3,11 @@ import { axios, BASE_URL, getAuthHeaders } from '../api/client';
 import {
   MAX_PRN4_IMAGE_BASE64_LENGTH,
   PRN4_HEADER,
+  PRN4_IMAGE_THRESHOLD,
   PRN4_LAYOUT,
 } from '../utils/prn4Epl';
 
 const BARCODE_PRINTER_STORAGE_KEY = 'billflow-barcode-qz-printer';
-const PRN4_IMAGE_THRESHOLD = 140;
 const TSPL_TEST_COMMANDS = [
   'SIZE 25 mm, 25 mm\n',
   'GAP 3 mm, 0 mm\n',

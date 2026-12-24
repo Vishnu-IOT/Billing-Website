@@ -15,6 +15,7 @@ import {
   FiMonitor,
   FiTag,
   FiPlus,
+  FiDollarSign,
 } from "react-icons/fi";
 import useAppStore from "../../store/appStore";
 import useSalesStore from "../../store/salesStore";
@@ -48,6 +49,7 @@ import {
 import { resolveQuickSaleAPI } from "../../api/quickSales";
 import { matchesProductSearch } from "../../utils/productSearch";
 import { previewPromotionAPI } from "../../api/promotions";
+import { fetchB2CCreditAccountsAPI } from "../../api/payments";
 import { useToast } from "../../hooks/useToast";
 import { ToastContainer } from "../../components/ui";
 import BarcodeInput from "../../components/pos/BarcodeInput";
@@ -335,6 +337,9 @@ export default function POSScreen({
   const [holdNote, setHoldNote] = useState("");
   const [printReady, setPrintReady] = useState(false);
   const [loyaltyPoints, setLoyaltyPoints] = useState(0);
+  const [customerCreditBalance, setCustomerCreditBalance] = useState(null);
+  const [customerCreditLoading, setCustomerCreditLoading] = useState(false);
+  const [customerCreditError, setCustomerCreditError] = useState("");
   const [redeemLoyaltyOptIn, setRedeemLoyaltyOptIn] = useState(false);
   const [loyaltyPointsToRedeem, setLoyaltyPointsToRedeem] = useState(0);
   const posIdempotencyKeyRef = useRef("");
@@ -407,6 +412,45 @@ export default function POSScreen({
     setRedeemLoyaltyOptIn(false);
     setLoyaltyPointsToRedeem(0);
   }, [customerInfo.phone]);
+
+  useEffect(() => {
+    const phone = normalizeCustomerPhone(customerInfo.phone);
+    let active = true;
+
+    if (phone.length !== 10) {
+      setCustomerCreditBalance(null);
+      setCustomerCreditLoading(false);
+      setCustomerCreditError("");
+      return () => {
+        active = false;
+      };
+    }
+
+    setCustomerCreditBalance(null);
+    setCustomerCreditLoading(true);
+    setCustomerCreditError("");
+    fetchB2CCreditAccountsAPI(phone)
+      .then((result) => {
+        if (!active) return;
+        const account = result?.data?.accounts?.find(
+          (item) => normalizeCustomerPhone(item.phone) === phone,
+        );
+        setCustomerCreditBalance(Number(account?.totalOutstanding) || 0);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setCustomerCreditError(
+          error.response?.data?.message || error.message || "Unable to load customer balance",
+        );
+      })
+      .finally(() => {
+        if (active) setCustomerCreditLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [customerInfo.phone, shiftCompanyId]);
 
   useEffect(() => {
     const prefix = normalizeCustomerPhone(customerInfo.phone);
@@ -1110,6 +1154,10 @@ export default function POSScreen({
     returnCreditApplied,
     loyaltyRedemptionAmount,
     settings.paymentRoundOff !== false,
+  );
+  const creditPayableTotal = Math.max(
+    0,
+    Number((actualTotal - returnCreditApplied - loyaltyRedemptionAmount).toFixed(2)),
   );
 
   const roundOff = Number(totals.roundOff?.toFixed(2));
@@ -1932,6 +1980,12 @@ export default function POSScreen({
         bill_type: "B2C",
         paymentStatus: "Paid",
         paymentMethod,
+        amountTendered: Math.max(
+          0,
+          Number(receiptPaymentDetails?.amountReceived || 0) -
+            Number(receiptPaymentDetails?.amountReturned || 0),
+        ),
+        creditTenderMethod: receiptPaymentDetails?.creditTenderMethod || null,
         shiftId: activeShift?.id || null,
         paymentDetails: paymentDetails || null,
         companyId: loggedInCompanyId || null,
@@ -1989,11 +2043,29 @@ export default function POSScreen({
 
         return;
       } else {
-        const created = await addBill({
+        const salePayload = {
           ...payload,
           items: posBillItems,
           ...extraFields,
-        });
+        };
+        let created;
+        try {
+          created = await addBill(salePayload);
+        } catch (error) {
+          const warning = error.creditLimitWarning;
+          if (!warning) throw error;
+          const accepted = window.confirm(
+            `This sale will exceed the customer's credit limit of ${formatCurrency(warning.creditLimit)}.\n` +
+            `Current balance: ${formatCurrency(warning.currentOutstanding)}\n` +
+            `New balance: ${formatCurrency(warning.projectedOutstanding)}\n\n` +
+            "Continue with this credit sale?",
+          );
+          if (!accepted) return;
+          created = await addBill({
+            ...salePayload,
+            creditLimitConfirmed: true,
+          });
+        }
         posIdempotencyKeyRef.current = "";
         if (loggedInUserId && canViewShifts) {
           await checkCurrentShift(loggedInUserId, loggedInCompanyId).catch(() => {
@@ -2221,6 +2293,9 @@ export default function POSScreen({
             receiptPaymentDetails?.amountReceived ?? payableTotal,
           ),
           amountReturned: Number(receiptPaymentDetails?.amountReturned) || 0,
+          balanceDue: Number(
+            createdSale?.balanceDue ?? savedBill?.totalAmount - savedBill?.amountPaid,
+          ) || 0,
           todaySavings,
 
           User: {
@@ -2552,7 +2627,7 @@ export default function POSScreen({
           open={paymentOpen}
           totals={{
             ...totals,
-            grandTotal: payableTotal,
+            grandTotal: paymentMethod === "Credit" ? creditPayableTotal : payableTotal,
             preCreditGrandTotal: actualTotal,
             roundOff: roundOff,
             paymentRoundOff,
@@ -2861,6 +2936,23 @@ export default function POSScreen({
             <FiStar />
             {customerTier && <span className="bf-loyal__tier">{customerTier.label.toUpperCase()}</span>}
             <span>{Number(loyaltyPoints) || 0} pts</span>
+          </span>
+          <span
+            className={`bf-credit-balance${Number(customerCreditBalance) > 0 ? " has-balance" : ""}${customerCreditError ? " is-error" : ""}`}
+            title={customerCreditError || "Customer's outstanding B2C balance"}
+            aria-live="polite"
+          >
+            <FiDollarSign aria-hidden="true" />
+            <span className="bf-credit-balance__label">BALANCE DUE</span>
+            <strong>
+              {customerCreditLoading
+                ? "Loading…"
+                : customerCreditError
+                  ? "Unavailable"
+                  : customerCreditBalance == null
+                    ? "—"
+                    : rupees(customerCreditBalance)}
+            </strong>
           </span>
           <div className="bf-shortcuts" aria-label="Keyboard shortcuts">
             <span><b>F2</b>Search</span>

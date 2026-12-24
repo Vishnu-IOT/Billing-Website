@@ -270,7 +270,7 @@ describe('BarcodeLabelPrint', () => {
     );
   });
 
-  test('prints four distinct calibration products through QZ EPL before enabling bulk printing', async () => {
+  test('keeps bulk printing enabled when a calibration row is available', async () => {
     const products = Array.from({ length: 5 }, (_, index) => ({
       id: index + 20,
       name: `Calibration ${index + 1}`,
@@ -291,7 +291,7 @@ describe('BarcodeLabelPrint', () => {
     });
     const bulkButton = screen.getByRole('button', { name: 'Print All Labels' });
     expect(calibrationButton).toBeEnabled();
-    expect(bulkButton).toBeDisabled();
+    expect(bulkButton).toBeEnabled();
 
     fireEvent.click(calibrationButton);
     await waitFor(() => {
@@ -329,6 +329,37 @@ describe('BarcodeLabelPrint', () => {
     );
   });
 
+  test('prints ten selected products without requiring a calibration row', async () => {
+    const products = Array.from({ length: 10 }, (_, index) => ({
+      id: index + 90,
+      name: `Selected product ${index + 1}`,
+      barcode: `300000000000${index + 90}`,
+    }));
+    render(
+      <BarcodeLabelPrint
+        products={products}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    const printButton = screen.getByRole('button', { name: 'Print All Labels' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    fireEvent.click(printButton);
+
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenCalledTimes(3);
+    });
+    expect(printBarcodeLabels.mock.calls.map(([request]) => request.labels))
+      .toEqual([4, 4, 2]);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '10 PRN4 labels submitted to QZ Tray for TVS LP 46 NEO. Physical output is not yet verified.',
+    );
+    expect(screen.queryByRole('checkbox', {
+      name: 'I physically verified the four-column order, label size, row pitch, and QR scans.',
+    })).not.toBeInTheDocument();
+  });
+
   test('prints a single selected product directly without requiring a calibration row', async () => {
     render(
       <BarcodeLabelPrint
@@ -360,6 +391,40 @@ describe('BarcodeLabelPrint', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       '1 PRN4 labels submitted to QZ Tray for TVS LP 46 NEO. Physical output is not yet verified.',
     );
+  });
+
+  test('prints a product without batches using its product-level prices', async () => {
+    loadBatchesCached.mockResolvedValueOnce({ data: [] });
+    const { container } = render(
+      <BarcodeLabelPrint
+        product={{
+          id: 18,
+          name: 'Unbatched Product',
+          barcode: '10000000000018',
+          MRP: 65,
+          salesPrice: 60,
+        }}
+        companyName="SHREE KAMACHI AMMAN STORE"
+      />,
+    );
+
+    await connectLocalPrinter();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'No available batch; product default prices will be used',
+    );
+    const printButton = screen.getByRole('button', { name: 'Print All Labels' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    expect(container.querySelector('.barcode-label__mrp')).toHaveTextContent('₹65.00');
+    expect(container.querySelector('.barcode-label__selling-price')).toHaveTextContent('₹60.00');
+
+    fireEvent.click(printButton);
+    await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenCalledWith({
+        imageBase64: 'iVBORw0KGgo=',
+        labels: 1,
+        printerName: 'TVS LP 46 NEO',
+      });
+    });
   });
 
   test('connects to QZ Tray, discovers printers, and selects the configured label printer', async () => {
@@ -464,19 +529,19 @@ describe('BarcodeLabelPrint', () => {
       1,
       expect.arrayContaining([expect.objectContaining({ productId: '80' })]),
       expect.any(Map),
-      {},
+      { typeface: 'current', textThreshold: null },
     );
     expect(renderPrn4EplRows).toHaveBeenNthCalledWith(
       2,
       expect.any(Array),
       expect.any(Map),
-      { textThreshold: 127 },
+      { typeface: 'arial-black', textThreshold: 140 },
     );
     expect(renderPrn4EplRows).toHaveBeenNthCalledWith(
       3,
       expect.any(Array),
       expect.any(Map),
-      { textThreshold: 140, typeface: 'segoe-ui' },
+      { typeface: 'arial-black', textThreshold: 155 },
     );
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Rows A, B, and C submitted to TVS LP 46 NEO in that order.',
@@ -642,20 +707,9 @@ describe('BarcodeLabelPrint', () => {
       expect(row.querySelectorAll('.barcode-label')).toHaveLength(4);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Print Calibration Row' }));
-    await waitFor(() => {
-      expect(printBarcodeLabels).toHaveBeenCalledWith({
-        imageBase64: 'iVBORw0KGgo=',
-        labels: 4,
-        printerName: 'TVS LP 46 NEO',
-      });
-    });
-    const confirmation = await screen.findByRole('checkbox', {
-      name: 'I physically verified the four-column order, label size, row pitch, and QR scans.',
-    });
-    fireEvent.click(confirmation);
     fireEvent.click(screen.getByRole('button', { name: 'Print All Labels' }));
     await waitFor(() => {
+      expect(printBarcodeLabels).toHaveBeenCalledTimes(3);
       expect(printBarcodeLabels).toHaveBeenLastCalledWith({
         imageBase64: 'iVBORw0KGgo=',
         labels: 4,
@@ -685,19 +739,12 @@ describe('BarcodeLabelPrint', () => {
       );
     }
 
-    fireEvent.click(screen.getByRole('button', { name: 'Print Calibration Row' }));
-    await waitFor(() => {
-      expect(printBarcodeLabels).toHaveBeenCalledTimes(1);
-    });
-    fireEvent.click(await screen.findByRole('checkbox', {
-      name: 'I physically verified the four-column order, label size, row pitch, and QR scans.',
-    }));
     fireEvent.click(screen.getByRole('button', { name: 'Print All Labels' }));
 
     await waitFor(() => {
-      expect(printBarcodeLabels).toHaveBeenCalledTimes(6);
+      expect(printBarcodeLabels).toHaveBeenCalledTimes(5);
     });
-    expect(printBarcodeLabels.mock.calls.slice(1).map(([request]) => request)).toEqual(
+    expect(printBarcodeLabels.mock.calls.map(([request]) => request)).toEqual(
       Array.from({ length: 5 }, () => ({
         imageBase64: 'iVBORw0KGgo=',
         labels: 4,

@@ -47,6 +47,37 @@ export async function deletePaymentInAPI(id) {
   }
 }
 
+export async function fetchB2CCreditAccountsAPI(search = '') {
+  const response = await axios.get(`${BASE_URL}/payments/b2c-credit/accounts`, {
+    ...getAuthHeaders(),
+    params: search ? { search } : {},
+  });
+  return response.data;
+}
+
+export async function fetchB2CCustomerCreditLedgerAPI(customerId) {
+  const response = await axios.get(
+    `${BASE_URL}/payments/b2c-credit/customers/${customerId}`,
+    getAuthHeaders(),
+  );
+  return response.data;
+}
+
+export async function recordB2CCreditPaymentAPI(saleId, payment) {
+  const response = await axios.post(
+    `${BASE_URL}/payments/b2c-credit/sales/${saleId}/payments`,
+    payment,
+    {
+      ...getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders().headers,
+        'Idempotency-Key': payment.idempotencyKey,
+      },
+    },
+  );
+  return response.data;
+}
+
 /* ── Payments Out ── */
 export async function fetchPaymentsOutAPI(
   startDate = '',

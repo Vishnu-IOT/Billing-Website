@@ -88,6 +88,36 @@ describe("ThermalInvoice receipt", () => {
     );
   });
 
+  test("prints the remaining customer credit balance on a B2C receipt", () => {
+    render(
+      <ThermalInvoice
+        bill={{
+          bill_type: "B2C",
+          invoiceNumber: "POS-CREDIT-001",
+          totalAmount: 100,
+          finalPayableAmount: 100,
+          amountReceived: 35,
+          balanceDue: 65,
+          paymentMethod: "Credit",
+        }}
+        items={[
+          {
+            productName: "Rice",
+            quantity: 1,
+            price: 100,
+            netRate: 100,
+            total: 100,
+          },
+        ]}
+        showActionBar={false}
+      />,
+    );
+
+    expect(screen.getByText("Balance Due:").parentElement.textContent).toContain(
+      "₹65.00",
+    );
+  });
+
   test("does not add verified Quick Sale amounts to the subtotal twice", () => {
     render(
       <ThermalInvoice

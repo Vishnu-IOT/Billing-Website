@@ -1,6 +1,6 @@
 /* ===== POS PAYMENT MODAL — fiscal checkout terminal =====
  * Presentation redesign. Payment collection, validation, the payload sent to
- * onConfirm and the Alt+1..4 / Ctrl+Enter shortcuts are unchanged.
+ * onConfirm and the existing payment shortcuts are preserved.
  */
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -17,6 +17,7 @@ import {
   FiTag,
   FiStar,
   FiCheckCircle,
+  FiUserCheck,
 } from "react-icons/fi";
 import { TerminalModal, ModalClose, Kbd, money, rupees } from "./posTerminal";
 
@@ -25,6 +26,7 @@ const PAYMENT_METHODS = [
   { key: "UPI", icon: <FiSmartphone />, label: "UPI QR", sub: "GPay / PhonePe" },
   { key: "Card", icon: <FiCreditCard />, label: "CARD", sub: "Debit / Credit" },
   { key: "Split", icon: <FiShuffle />, label: "SPLIT", sub: "Multi-Tender" },
+  { key: "Credit", icon: <FiUserCheck />, label: "CREDIT", sub: "Customer Balance" },
 ];
 
 const ADD_STEPS = [50, 100, 500];
@@ -60,11 +62,15 @@ export default function POSPaymentModal({
   const [splitCash, setSplitCash] = useState("");
   const [splitCard, setSplitCard] = useState("");
   const [splitUPI, setSplitUPI] = useState("");
+  const [creditAmountReceived, setCreditAmountReceived] = useState("");
+  const [creditTenderMethod, setCreditTenderMethod] = useState("Cash");
   const firstPaymentMethodRef = useRef(null);
   const previousFocusRef = useRef(null);
 
   useEffect(() => {
     if (!open) return undefined;
+    setCreditAmountReceived("");
+    setCreditTenderMethod("Cash");
     previousFocusRef.current = document.activeElement;
     firstPaymentMethodRef.current?.focus();
     return () => {
@@ -81,10 +87,13 @@ export default function POSPaymentModal({
   const splitTotal = num(splitCash) + num(splitCard) + num(splitUPI);
   const splitRemaining = payable - splitTotal;
   const splitExact = Math.abs(splitRemaining) < 0.01;
+  const creditTendered = num(creditAmountReceived);
+  const creditBalanceDue = Math.max(0, payable - creditTendered);
   const confirmDisabled =
     saving ||
     (paymentMethod === "Cash" && cashGiven && given < payable) ||
-    (paymentMethod === "Split" && Math.abs(splitTotal - payable) > 0.01);
+    (paymentMethod === "Split" && Math.abs(splitTotal - payable) > 0.01) ||
+    (paymentMethod === "Credit" && creditTendered > payable);
 
   const handleConfirmClick = () => {
     let paymentDetails = null;
@@ -99,10 +108,19 @@ export default function POSPaymentModal({
       paymentDetails = { card: payable };
     } else if (paymentMethod === "UPI") {
       paymentDetails = { upi: payable };
+    } else if (paymentMethod === "Credit") {
+      paymentDetails = {
+        cash: creditTenderMethod === "Cash" ? creditTendered : 0,
+        card: creditTenderMethod === "Card" ? creditTendered : 0,
+        upi: creditTenderMethod === "UPI" ? creditTendered : 0,
+        creditAmount: creditBalanceDue,
+      };
+      amountReceived = creditTendered;
     }
     onConfirm(paymentDetails, {
       amountReceived,
       amountReturned: paymentMethod === "Cash" ? change : 0,
+      ...(paymentMethod === "Credit" && { creditTenderMethod }),
     });
   };
 
@@ -139,7 +157,7 @@ export default function POSPaymentModal({
           e.preventDefault();
           e.stopPropagation();
           onHold();
-        } else if (e.altKey && /^[1-4]$/.test(e.key)) {
+        } else if (e.altKey && /^[1-5]$/.test(e.key)) {
           e.preventDefault();
           onPaymentMethodChange(PAYMENT_METHODS[Number(e.key) - 1].key);
         }
@@ -229,6 +247,7 @@ export default function POSPaymentModal({
                       Number(loyaltyPointsToRedeem) *
                         Number(loyaltyRedemptionAmountPerPoint)
                     )}
+
                   </div>
                 </div>
               )}
@@ -236,7 +255,7 @@ export default function POSPaymentModal({
           )}
 
           <section>
-            <span className="bf-label">PAYMENT METHOD [ALT+1 – ALT+4]</span>
+            <span className="bf-label">PAYMENT METHOD [ALT+1 – ALT+5]</span>
             <div className="bf-methods" role="group" aria-label="Payment method">
               {PAYMENT_METHODS.map((pm, i) => (
                 <button
@@ -348,6 +367,60 @@ export default function POSPaymentModal({
               </div>
             </section>
           )}
+
+          {paymentMethod === "Credit" && (
+            <section className="bf-section bf-section--panel">
+              <span className="bf-label">CUSTOMER CREDIT CHECKOUT</span>
+              <div className="bf-split2 bf-split2--tight">
+                <div>
+                  <label className="bf-label" htmlFor="credit-amount-received">
+                    AMOUNT RECEIVED NOW
+                  </label>
+                  <div className="bf-input">
+                    <span>₹</span>
+                    <input
+                      id="credit-amount-received"
+                      aria-label="Amount received now"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={creditAmountReceived}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (value === "" || /^\d{0,8}(\.\d{0,2})?$/.test(value)) {
+                          setCreditAmountReceived(value);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="bf-label" htmlFor="credit-tender-method">
+                    TENDER TYPE
+                  </label>
+                  <select
+                    id="credit-tender-method"
+                    className="form-input"
+                    value={creditTenderMethod}
+                    onChange={(event) => setCreditTenderMethod(event.target.value)}
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="Card">Card</option>
+                  </select>
+                </div>
+              </div>
+              <div className="bf-split2 bf-split2--tight">
+                <div className="bf-result bf-result--ok">
+                  <span className="bf-label">RECEIVED NOW</span>
+                  <strong>{rupees(creditTendered)}</strong>
+                </div>
+                <div className={`bf-result ${creditBalanceDue > 0 ? "bf-result--bad" : ""}`}>
+                  <span className="bf-label">CUSTOMER BALANCE</span>
+                  <strong>{rupees(creditBalanceDue)}</strong>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
 
         <div className="bf-checkout__right">
@@ -403,7 +476,7 @@ export default function POSPaymentModal({
             {roundOff !== 0 && (
               <div className="bf-ledger__row"><span>ROUND OFF ADJUSTMENT</span><strong>{roundOff > 0 ? "+" : "-"}{rupees(Math.abs(roundOff))}</strong></div>
             )}
-            {paymentRoundOff !== 0 && (
+            {paymentMethod !== "Credit" && paymentRoundOff !== 0 && (
               <div className="bf-ledger__row">
                 <span>PAYMENT ROUND-OFF AFTER DEDUCTIONS</span>
                 <strong>

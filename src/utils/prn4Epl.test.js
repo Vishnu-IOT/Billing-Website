@@ -18,6 +18,7 @@ const {
 let drawnText;
 let drawnImages;
 let drawnFonts;
+let drawnStrokes;
 
 function bitmap(width, height, blackPixels) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -141,10 +142,12 @@ describe('PRN4 EPL generation', () => {
     drawnText = [];
     drawnImages = [];
     drawnFonts = [];
+    drawnStrokes = 0;
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
       createImageData: (width, height) => ({
         data: new Uint8ClampedArray(width * height * 4),
       }),
+      beginPath: jest.fn(),
       drawImage(...args) {
         drawnImages.push(args);
       },
@@ -159,10 +162,15 @@ describe('PRN4 EPL generation', () => {
         return { data };
       },
       measureText: (text) => ({ width: String(text).length * 6 }),
+      lineTo: jest.fn(),
+      moveTo: jest.fn(),
       putImageData: jest.fn(),
       restore: jest.fn(),
       save: jest.fn(),
       scale: jest.fn(),
+      stroke: jest.fn(() => {
+        drawnStrokes += 1;
+      }),
       translate: jest.fn(),
     }));
     html2canvas.mockImplementation(async (_element, options) => {
@@ -210,12 +218,12 @@ describe('PRN4 EPL generation', () => {
       text: {
         storeFirst: { baseline: 22, font: '500 15px Georgia, "Times New Roman", serif' },
         storeSecond: { baseline: 40, font: '500 15px Georgia, "Times New Roman", serif' },
-        product: { font: '600 14px Arial, Helvetica, sans-serif' },
+        product: { font: '14px "Arial Black"' },
         mrp: {
           baseline: 157,
           font: '500 14px Arial, Helvetica, sans-serif',
         },
-        price: { baseline: 176, font: '600 15px Arial, Helvetica, sans-serif' },
+        price: { baseline: 176, font: '15px "Arial Black"' },
       },
     });
     expect(PRN4_HEADER).toBe('I8,A\r\nq800\r\nO\r\nJF\r\nZT\r\nQ200,25\r\nN\r\n');
@@ -416,20 +424,28 @@ describe('PRN4 EPL generation', () => {
       text: 'MRP: ₹10.00/-',
       align: 'center',
     });
+    expect(drawnFonts).toEqual(expect.arrayContaining([
+      { text: 'SHREE KAMACHI', font: '500 15px Georgia, "Times New Roman", serif' },
+      { text: 'AMMAN STORE', font: '500 15px Georgia, "Times New Roman", serif' },
+      { text: 'LABEL CONTENT', font: '14px "Arial Black"' },
+      { text: 'MRP: ₹10.00/-', font: '500 14px Arial, Helvetica, sans-serif' },
+      { text: 'Label content', font: '15px "Arial Black"' },
+    ]));
+    expect(drawnStrokes).toBe(0);
 
     const priorFontCount = drawnFonts.length;
     await renderPrn4EplRows(
       [{ productId: '10' }],
       new Map([['10', element]]),
-      { typeface: 'segoe-ui', textThreshold: 140 },
+      { typeface: 'current', textThreshold: null },
     );
     expect(drawnFonts.slice(priorFontCount)).toContainEqual({
       text: 'LABEL CONTENT',
-      font: '600 14px "Segoe UI", Arial, Helvetica, sans-serif',
+      font: '600 14px Arial, Helvetica, sans-serif',
     });
   });
 
-  test('encodes four labels as compact grayscale PNG while preserving text antialiasing', async () => {
+  test('encodes four labels as a compact grayscale PNG with antialiased text and a crisp QR', async () => {
     HTMLCanvasElement.prototype.getContext.mockImplementation(() => ({
       beginPath: jest.fn(),
       drawImage: jest.fn(),
@@ -459,6 +475,8 @@ describe('PRN4 EPL generation', () => {
           });
           setPixel(20, 30, 220);
           setPixel(22, 30, 170);
+          setPixel(24, 30, 139);
+          setPixel(26, 30, 140);
           for (let moduleY = 0; moduleY < 29; moduleY += 1) {
             for (let moduleX = 0; moduleX < 29; moduleX += 1) {
               const isBlack =
@@ -481,7 +499,9 @@ describe('PRN4 EPL generation', () => {
       restore: jest.fn(),
       save: jest.fn(),
       scale: jest.fn(),
-      stroke: jest.fn(),
+      stroke: jest.fn(() => {
+        drawnStrokes += 1;
+      }),
       translate: jest.fn(),
     }));
 
@@ -528,6 +548,12 @@ describe('PRN4 EPL generation', () => {
     });
     [22, 222, 422, 622].forEach((x) => {
       expect(decoded.pixels[30 * decoded.width + x]).toBe(170);
+    });
+    [24, 224, 424, 624].forEach((x) => {
+      expect(decoded.pixels[30 * decoded.width + x]).toBe(139);
+    });
+    [26, 226, 426, 626].forEach((x) => {
+      expect(decoded.pixels[30 * decoded.width + x]).toBe(140);
     });
     expect(decoded.pixels[81 * decoded.width + 700]).toBe(0);
   });

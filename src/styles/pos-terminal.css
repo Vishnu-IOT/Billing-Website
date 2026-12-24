@@ -529,6 +529,14 @@ button.bf-pill:hover { background: var(--bf-blue-tint); }
 .bf-custname { width: 100%; }
 .bf-loyal { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; background: var(--bf-surface); border: 1px solid var(--bf-border); font-weight: 600; }
 .bf-loyal__tier { background: var(--bf-blue-tint); color: var(--bf-secondary); padding: 0 6px; font-size: 10px; font-weight: 700; }
+.bf-credit-balance { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 9px; background: var(--bf-surface); border: 1px solid var(--bf-border); color: var(--bf-neutral); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.bf-credit-balance > svg { color: var(--bf-neutral); font-size: 13px; }
+.bf-credit-balance__label { color: var(--bf-neutral); font-size: 9px; letter-spacing: 0.04em; }
+.bf-credit-balance strong { color: var(--bf-primary); font-family: var(--bf-mono); font-size: 11px; font-weight: 700; }
+.bf-credit-balance.has-balance { background: var(--bf-amber-tint); border-color: #f3d28b; }
+.bf-credit-balance.has-balance > svg,
+.bf-credit-balance.has-balance strong { color: var(--bf-amber); }
+.bf-credit-balance.is-error strong { color: var(--bf-danger); }
 .bf-shortcuts { margin-left: auto; display: inline-flex; gap: 10px; padding: 0 10px; height: 34px; align-items: center; background: var(--bf-surface); border: 1px solid var(--bf-border); font-size: 10px; color: var(--bf-neutral); white-space: nowrap; }
 .bf-shortcuts b { background: var(--bf-primary); color: #fff; padding: 0 4px; margin-right: 3px; font-weight: 700; }
 

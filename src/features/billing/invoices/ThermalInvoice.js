@@ -703,6 +703,12 @@ const ThermalInvoice = ({
               <span>₹{Number(bill.amountReturned).toFixed(2)}</span>
             </div>
           )}
+          {Number(bill?.balanceDue) > 0 && (
+            <div className="receipt-reference__summary-line">
+              <strong>Balance Due:</strong>
+              <strong>₹{Number(bill.balanceDue).toFixed(2)}</strong>
+            </div>
+          )}
           {Number(bill?.todaySavings) > 0 && (
             <div className="receipt-reference__summary-line">
               <span>Today's Savings:</span>

@@ -64,6 +64,7 @@ describe('POSPaymentModal', () => {
     fireEvent.change(screen.getByLabelText('CASH amount'), {
       target: { value: '40' },
     });
+
     fireEvent.change(screen.getByLabelText('CARD amount'), {
       target: { value: '30' },
     });
@@ -78,6 +79,46 @@ describe('POSPaymentModal', () => {
       { cash: 40, card: 30, upi: 30 },
       { amountReceived: 100, amountReturned: 0 },
     );
+  });
+
+  test('submits the received tender and remaining customer balance for credit checkout', () => {
+    const onConfirm = jest.fn();
+    render(
+      <POSPaymentModal
+        open
+        totals={{
+          grandTotal: 100.03,
+          subtotal: 95,
+          totalTax: 5,
+          roundOff: 0,
+          paymentRoundOff: -0.03,
+        }}
+        paymentMethod="Credit"
+        onPaymentMethodChange={jest.fn()}
+        customerInfo={{ name: 'Customer', phone: '9876543210' }}
+        invoiceNo="INV/26-27/0007"
+        onConfirm={onConfirm}
+        onClose={jest.fn()}
+        saving={false}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Amount received now'), {
+      target: { value: '35' },
+    });
+    fireEvent.change(screen.getByLabelText('TENDER TYPE'), {
+      target: { value: 'UPI' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /CONFIRM & PRINT BILL/i }),
+    );
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      { cash: 0, card: 0, upi: 35, creditAmount: 65.03 },
+      { amountReceived: 35, amountReturned: 0, creditTenderMethod: 'UPI' },
+    );
+    expect(screen.getByText('₹65.03')).toBeTruthy();
+    expect(screen.queryByText('PAYMENT ROUND-OFF AFTER DEDUCTIONS')).toBeNull();
   });
 
   test('keeps paise in the amount due without showing a round-off adjustment', () => {

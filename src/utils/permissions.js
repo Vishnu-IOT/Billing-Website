@@ -40,6 +40,7 @@ export function getPagePermission(page, searchParams) {
     'purchase-report': 'reports.business.view',
     'stock-report': 'reports.business.view',
     'payment-in': 'payments.receipts.view',
+    'b2c-credit': 'payments.receipts.view',
     'payment-out': 'payments.receipts.view',
     company: 'company.profile.view',
     financials: 'settings.company.view',
